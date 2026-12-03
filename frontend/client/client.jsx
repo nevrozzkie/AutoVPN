@@ -10,16 +10,22 @@ function CopyButton({ value, label = "Копировать", ...props }) {
   const [feedback, setFeedback] = useState("");
   const timer = useRef();
   useEffect(() => () => clearTimeout(timer.current), []);
-  return <button type="button" className="secondary" {...props} onClick={async () => {
+  return <button type="button" className="secondary copy-action" data-feedback={feedback || undefined} {...props} onClick={async () => {
     try {
       await navigator.clipboard.writeText(value);
-      setFeedback("Скопировано ✓");
+      setFeedback("copied");
     } catch {
-      setFeedback("Не удалось скопировать");
+      setFeedback("error");
     }
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setFeedback(""), 1800);
-  }}>{feedback || label}</button>;
+  }}>
+    <span aria-live="polite">
+      <span key={feedback} className={feedback ? "client-copy-result" : undefined}>
+        {feedback === "copied" ? "Скопировано ✓" : feedback === "error" ? "Не удалось скопировать" : label}
+      </span>
+    </span>
+  </button>;
 }
 
 function KeyControls({ label, value, qr, revision }) {
@@ -46,12 +52,26 @@ function KeyControls({ label, value, qr, revision }) {
   </>;
 }
 
-function Action({ action, submit, children, confirm, ...props }) {
-  return <form method="post" action={action} {...props} onSubmit={(event) => {
+function Action({ action, submit, children, confirm, compact = false, ...props }) {
+  const [sending, setSending] = useState(false);
+  return <form method="post" action={action} aria-busy={sending || undefined} {...props} onSubmit={async (event) => {
     event.preventDefault();
-    if (confirm && !window.confirm(confirm)) return;
-    submit(action, new FormData(event.currentTarget, event.nativeEvent.submitter));
-  }}>{children}</form>;
+    if (sending || (confirm && !window.confirm(confirm))) return;
+    const fields = new FormData(event.currentTarget, event.nativeEvent.submitter);
+    setSending(true);
+    try {
+      await submit(action, fields);
+    } finally {
+      setSending(false);
+    }
+  }}>
+    {children}
+    {sending && !compact && <Progress>Отправляем…</Progress>}
+  </form>;
+}
+
+function Progress({ children }) {
+  return <span className="client-action-progress" role="status"><span className="client-spinner" aria-hidden="true"/>{children}</span>;
 }
 
 function Credentials({ state, base, submit }) {
@@ -61,7 +81,7 @@ function Credentials({ state, base, submit }) {
         ? (state.revoked ? "Ссылки и конфиги отозваны." : "Доступ перевыпущен. Добавьте новую подписку и заново импортируйте конфиги на всех устройствах.")
         : "Старые ссылки закрыты. Отзыв уже импортированных конфигов ещё не подтверждён на всех серверах."}</p>
       <ul>{state.targets.map(target => <li key={target.name}>{target.name} — {target.done ? "применено" : "ожидает подтверждения"}</li>)}</ul>
-      {pending(state) ? <p className="muted">Применяем изменения…</p> : state.status !== "DONE" && <>
+      {pending(state) ? <p><Progress>Применяем изменения…</Progress></p> : state.status !== "DONE" && <>
         <p className="warning">{state.error_message}</p>
         <Action action={base + "/credentials/retry"} submit={submit}><button>Повторить применение отзыва</button></Action>
       </>}
@@ -86,8 +106,8 @@ function Status({ data, base, submit, busy }) {
   return <section id="vpn-status">
     <div className="section-title">
       <h2>Статус VPN</h2>
-      <Action action={base + "/protocols/refresh" + (data.selected_device.legacy ? "" : `?device=${data.selected_device.id}`)} submit={submit}>
-        <button className="status-refresh" aria-label="Обновить статус VPN" title="Обновить статус VPN" disabled={busy}>↻</button>
+      <Action action={base + "/protocols/refresh" + (data.selected_device.legacy ? "" : `?device=${data.selected_device.id}`)} submit={submit} compact>
+        <button className="status-refresh" aria-label="Обновить статус VPN" title="Обновить статус VPN" disabled={busy}><span className="client-refresh-icon" aria-hidden="true">↻</span></button>
       </Action>
     </div>
     <ul className="protocol-list">
@@ -188,10 +208,9 @@ function Amnezia({ data, base, submit, navigate, busy, error }) {
         <a className="button secondary" href={data.amnezia_url}>Скачать .conf</a>
         {!selected.legacy && <button type="button" className="danger" disabled={blocked} onClick={() => remove.current.showModal()}>Удалить устройство</button>}
       </div>
-    </> : <p className={selected.failed ? "warn" : "muted"} role="status">
-      {selected.failed ? "Не удалось подтвердить изменение устройства. Нужна помощь администратора."
-        : selected.deleted ? "Отключаем устройство…" : "Готовим отдельный конфиг…"}
-    </p>}
+    </> : selected.failed
+      ? <p className="warn" role="status">Не удалось подтвердить изменение устройства. Нужна помощь администратора.</p>
+      : <p><Progress>{selected.deleted ? "Отключаем устройство…" : "Готовим отдельный конфиг…"}</Progress></p>}
     <dialog ref={add} aria-labelledby="add-device-title">
       <h2 id="add-device-title">Новое устройство</h2>
       <p className="muted">Для него будет создан отдельный ключ AmneziaVPN.</p>
@@ -224,7 +243,7 @@ function IpChange({ data, base, submit, busy }) {
   const reconciled = op?.action_state === "RECONCILED";
   const unresolved = ["AMBIGUOUS", "TIMED_OUT"].includes(op?.status);
   let controls;
-  if (state.busy) controls = <p role="status">Идёт настройка VPN…</p>;
+  if (state.busy) controls = <p><Progress>Идёт настройка VPN…</Progress></p>;
   else if (op?.action_state === "AWAITING_USER_REVIEW") controls = <>
     <p>Новый IP готов. Обновите подключение и проверьте его.</p>
     {action("Да, всё ок", "accept")}

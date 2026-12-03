@@ -22,6 +22,7 @@
     </script>
     <title>{{ client.name }} · AutoVPN</title>
     {% include "client_styles.html" %}
+    <link rel="stylesheet" href="/static/client-motion.css?v=1">
   </head>
   <body>
     <main>
@@ -43,6 +44,6 @@
       </div>
     </main>
     <script type="application/json" id="client-page-data">{{ client_data|tojson }}</script>
-    <script src="/static/client.js?v=1" defer></script>
+    <script src="/static/client.js?v=2" defer></script>
   </body>
 </html>

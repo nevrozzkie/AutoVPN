@@ -1,0 +1,87 @@
+#client-react-root {
+  --motion-fast: 140ms;
+  --motion-in: 180ms;
+  --motion-ease: cubic-bezier(.2, .75, .3, 1);
+}
+
+#client-react-root :is(.client-refresh-icon, .client-copy-result) {
+  display: inline-block;
+}
+
+#client-react-root .copy-action[data-feedback="copied"] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+#client-react-root .copy-action[data-feedback="error"] {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+#client-react-root .client-action-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: .55em;
+  color: var(--muted);
+}
+
+#client-react-root form > .client-action-progress {
+  margin: .35rem .65rem;
+}
+
+#client-react-root .client-spinner {
+  display: inline-block;
+  flex: 0 0 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #client-react-root :is(button:enabled, a.button):active {
+    transform: scale(.975);
+  }
+
+  #client-react-root :is([role="tabpanel"]:not([hidden]), .credential-panel:not([hidden]), .qr.is-visible, dialog[open]) {
+    animation: client-enter var(--motion-in) var(--motion-ease) both;
+  }
+
+  #client-react-root dialog[open]::backdrop {
+    animation: client-fade var(--motion-in) ease-out both;
+  }
+
+  #client-react-root :is(.client-copy-result, .client-action-progress, .device-tab.is-active) {
+    animation: client-fade var(--motion-fast) ease-out both;
+  }
+
+  #client-react-root .client-spinner,
+  #client-react-root form[aria-busy="true"] .client-refresh-icon {
+    animation: client-spin .85s linear infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #client-react-root :is(button, a.button):active {
+    transform: none;
+  }
+
+  #client-react-root .client-spinner {
+    border-style: dotted;
+    border-color: currentColor;
+  }
+}
+
+@keyframes client-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes client-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes client-spin {
+  to { transform: rotate(360deg); }
+}
