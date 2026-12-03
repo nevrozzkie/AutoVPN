@@ -9,8 +9,10 @@ from ipaddress import IPv4Network
 from app.cascade_link import INTERFACE, CascadeLink
 from app.cascade_routing import (
     render_eu_nftables,
+    render_ru_direct_routes,
     render_ru_nftables,
     ru_policy_rule,
+    ru_proxy_policy_rule,
     ru_route_commands,
 )
 
@@ -20,19 +22,28 @@ def render_cascade_node_install(
 ) -> str:
     """Render a root installer. Passing Russian networks selects the RU node."""
     ru_node = russian_networks is not None
+    networks = tuple(russian_networks) if russian_networks is not None else ()
     wg_config = link.render_ru() if ru_node else link.render_eu()
     rules = (
-        render_ru_nftables(link, russian_networks)
-        if russian_networks is not None else render_eu_nftables(link)
+        render_ru_nftables(link, networks)
+        if ru_node else render_eu_nftables(link)
     )
     reset = "add table ip autovpn_cascade\ndelete table ip autovpn_cascade\n"
     route_setup = ""
+    route_install = ""
     if ru_node:
         reset += "add table ip6 autovpn_cascade\ndelete table ip6 autovpn_cascade\n"
-        rule = ru_policy_rule()
-        find_rule = (*rule[:3], "show", *rule[4:])
         routes = "\n".join(shlex.join(command) for command in ru_route_commands())
+        route_install = f"""cat >"$stage/cascade-routes.batch" <<'AUTOVPN_IP'
+{render_ru_direct_routes(networks)}AUTOVPN_IP
+install -m 0600 "$stage/cascade-routes.batch" /etc/autovpn/cascade-routes.batch
+"""
         route_setup = f"""{routes}
+ip -4 -batch /etc/autovpn/cascade-routes.batch
+"""
+        for rule in (ru_policy_rule(), ru_proxy_policy_rule(link)):
+            find_rule = (*rule[:3], "show", *rule[4:])
+            route_setup += f"""\
 if [ -z "$({shlex.join(find_rule)})" ]; then
   {shlex.join(rule)}
 fi
@@ -46,7 +57,8 @@ if ! command -v wg-quick >/dev/null || ! command -v nft >/dev/null; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y wireguard-tools nftables
 fi
 
-install -d -m 0700 /etc/wireguard /etc/autovpn
+install -d -m 0700 /etc/wireguard
+if [ ! -d /etc/autovpn ]; then install -d -m 0700 /etc/autovpn; fi
 install -d -m 0755 /usr/local/libexec
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
@@ -59,6 +71,7 @@ wg-quick strip "$stage/{INTERFACE}.conf" >/dev/null
 nft --check --file "$stage/cascade.nft"
 install -m 0600 "$stage/{INTERFACE}.conf" /etc/wireguard/{INTERFACE}.conf
 install -m 0600 "$stage/cascade.nft" /etc/autovpn/cascade.nft
+{route_install}
 
 cat >/usr/local/libexec/autovpn-cascade-routing <<'AUTOVPN_ROUTE'
 #!/usr/bin/env bash

@@ -14,10 +14,15 @@ MARK = "0xa7000000"
 MASK = "0xff000000"
 
 
-def render_ru_nftables(link: CascadeLink, russian_networks: Iterable[IPv4Network]) -> str:
+def russian_ipv4_networks(russian_networks: Iterable[IPv4Network]) -> tuple[IPv4Network, ...]:
     networks = tuple(collapse_addresses(russian_networks))
     if not networks or any(network.version != 4 or network.prefixlen == 0 for network in networks):
         raise ValueError("Provide specific Russian IPv4 networks")
+    return networks
+
+
+def render_ru_nftables(link: CascadeLink, russian_networks: Iterable[IPv4Network]) -> str:
+    networks = russian_ipv4_networks(russian_networks)
     elements = ", ".join(str(network) for network in networks)
     return f"""table ip autovpn_cascade {{
     set russian {{
@@ -32,10 +37,6 @@ def render_ru_nftables(link: CascadeLink, russian_networks: Iterable[IPv4Network
     chain client_packets {{
         type filter hook prerouting priority mangle; policy accept;
         iifname "awg0" jump select_exit
-    }}
-    chain proxy_packets {{
-        type route hook output priority mangle; policy accept;
-        ip saddr {link.ru_address} jump select_exit
     }}
     chain egress {{
         type nat hook postrouting priority srcnat - 5; policy accept;
@@ -75,4 +76,20 @@ def ru_policy_rule() -> tuple[str, ...]:
     return (
         "ip", "-4", "rule", "add", "priority", str(RULE_PRIORITY),
         "fwmark", f"{MARK}/{MASK}", "lookup", str(TABLE),
+    )
+
+
+def ru_proxy_policy_rule(link: CascadeLink) -> tuple[str, ...]:
+    return (
+        "ip", "-4", "rule", "add", "priority", str(RULE_PRIORITY - 1),
+        "from", f"{link.ru_address}/32", "lookup", str(TABLE),
+    )
+
+
+def render_ru_direct_routes(russian_networks: Iterable[IPv4Network]) -> str:
+    # A throw route defers Russian destinations to the normal routing table.
+    # Proxy sockets select the tunnel at connect time, before sending a packet.
+    return "".join(
+        f"route replace throw {network} table {TABLE}\n"
+        for network in russian_ipv4_networks(russian_networks)
     )
