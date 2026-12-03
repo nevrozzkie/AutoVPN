@@ -120,6 +120,7 @@
   <p>{{ 'Каскад используется по умолчанию' if cascade.publishing else 'Подписки используют европейский узел' }}</p>
   <div class="actions">
     <form method="post" action="/admin/cascade/check"><button type="submit">Проверить цепочку</button></form>
+    <a class="button" href="/admin/cascade/routes">Маршрутизация IPv4</a>
     {% if not cascade.publishing %}
     <form method="post" action="/admin/cascade/check">
       <input type="hidden" name="publish" value="true">

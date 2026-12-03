@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from ipaddress import IPv4Network, collapse_addresses
+from ipaddress import IPv4Address, IPv4Network, collapse_addresses
 
 from app.cascade_link import INTERFACE, CascadeLink
 
@@ -22,6 +22,10 @@ def russian_ipv4_networks(russian_networks: Iterable[IPv4Network]) -> tuple[IPv4
 
 
 def render_ru_nftables(link: CascadeLink, russian_networks: Iterable[IPv4Network]) -> str:
+    return render_ru_nftables_for_address(link.ru_address, russian_networks)
+
+
+def render_ru_nftables_for_address(ru_address: IPv4Address, russian_networks: Iterable[IPv4Network]) -> str:
     networks = russian_ipv4_networks(russian_networks)
     elements = ", ".join(str(network) for network in networks)
     return f"""table ip autovpn_cascade {{
@@ -40,7 +44,7 @@ def render_ru_nftables(link: CascadeLink, russian_networks: Iterable[IPv4Network
     }}
     chain protect_proxy_egress {{
         type filter hook output priority filter; policy accept;
-        ip saddr {link.ru_address} ip daddr != @russian oifname != "{INTERFACE}" drop
+        ip saddr {ru_address} ip daddr != @russian oifname != "{INTERFACE}" drop
     }}
     chain protect_client_egress {{
         type filter hook forward priority filter; policy accept;
@@ -48,8 +52,8 @@ def render_ru_nftables(link: CascadeLink, russian_networks: Iterable[IPv4Network
     }}
     chain egress {{
         type nat hook postrouting priority srcnat - 5; policy accept;
-        oifname "{INTERFACE}" meta mark & {MASK} == {MARK} snat to {link.ru_address}
-        ip saddr {link.ru_address} oifname != "{INTERFACE}" ip daddr @russian masquerade
+        oifname "{INTERFACE}" meta mark & {MASK} == {MARK} snat to {ru_address}
+        ip saddr {ru_address} oifname != "{INTERFACE}" ip daddr @russian masquerade
     }}
 }}
 table ip6 autovpn_cascade {{

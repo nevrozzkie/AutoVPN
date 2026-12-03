@@ -18,6 +18,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.amnezia_devices import device_list, config_for_device, prepare_device, run_device_sync
 from app import cascade as cascade_service
+from app import cascade_networks
 from app.clash import clash_profile, clash_provider, config_filename, dump_yaml
 from app.config import settings
 from app.aeza import AezaClient
@@ -809,6 +810,30 @@ async def admin_cascade_check(
         return _cascade_redirect("/admin", str(exc))
     message = result["detail"] or ("Каскад проверен и подключён к подпискам" if publish else "Цепочка каскада доступна")
     return _cascade_redirect("/admin", message)
+
+
+@app.get("/admin/cascade/routes", response_class=HTMLResponse)
+def admin_cascade_routes(request: Request, _: str = Depends(require_admin)):
+    return templates.TemplateResponse(request, "cascade_routes.html", {
+        "routes": cascade_networks.current_network_settings(),
+        "cascade": cascade_service.get_status(),
+        "notice": request.query_params.get("cascade_notice"),
+    })
+
+
+@app.post("/admin/cascade/routes", response_class=HTMLResponse)
+async def admin_apply_cascade_routes(
+    request: Request, ru: str = Form(""), eu: str = Form(""), _: str = Depends(require_admin),
+):
+    try:
+        state = await cascade_networks.apply_network_settings(ru, eu)
+    except ValueError as exc:
+        return templates.TemplateResponse(request, "cascade_routes.html", {
+            "routes": cascade_networks.current_network_settings(),
+            "cascade": cascade_service.get_status(),
+            "ru_input": ru[:16000], "eu_input": eu[:16000], "error": str(exc),
+        }, status_code=400)
+    return _cascade_redirect("/admin/cascade/routes", f"Список обновлён. Диапазонов с выходом через РФ: {state['count']}.")
 
 
 @app.get("/admin/cascade/rotate", response_class=HTMLResponse)

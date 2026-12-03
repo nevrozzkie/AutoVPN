@@ -153,11 +153,26 @@ def _onedash(config: CascadeSettings) -> OneDashClient:
     return OneDashClient(token, timeout=12)
 
 
-async def diagnose(config: CapturedVpnConfig, *, publish: bool = False) -> dict:
+async def cascade_ssh_credentials(cascade: CascadeSettings, password: str) -> SshCredentials:
+    if password:
+        return SshCredentials("root", 22, "", password)
+    if cascade.ssh_key:
+        return SshCredentials("root", 22, cascade.ssh_key)
+    data = await _onedash(cascade).credentials(cascade.vps_id)
+    connection = data.get("connection", {})
+    if connection.get("host") != cascade.address or data.get("protocol") != "ssh":
+        raise ValueError("SSH-адрес OneDash отличается от адреса каскада в Setup")
+    return SshCredentials(str(data["login"]), int(connection["port"]), "", str(data["password"]))
+
+
+def cascade_ssh_target() -> tuple[CascadeSettings, str]:
     with get_db() as db:
         db.execute("BEGIN")
-        cascade = _settings(db)
-        ssh_password = _read(db, _PREFIX + "ssh_password")
+        return _settings(db), _read(db, _PREFIX + "ssh_password")
+
+
+async def diagnose(config: CapturedVpnConfig, *, publish: bool = False) -> dict:
+    cascade, ssh_password = cascade_ssh_target()
     if not cascade.enabled or not cascade.address or not config.current_ip:
         raise ValueError("Настройте российский и европейский узлы")
     result = {
@@ -165,16 +180,7 @@ async def diagnose(config: CapturedVpnConfig, *, publish: bool = False) -> dict:
         "ru_ip": cascade.address, "eu_ip": config.current_ip,
     }
     try:
-        if ssh_password:
-            credentials = SshCredentials("root", 22, "", ssh_password)
-        elif cascade.ssh_key:
-            credentials = SshCredentials("root", 22, cascade.ssh_key)
-        else:
-            data = await _onedash(cascade).credentials(cascade.vps_id)
-            connection = data.get("connection", {})
-            if connection.get("host") != cascade.address or data.get("protocol") != "ssh":
-                raise ValueError("SSH-адрес OneDash отличается от адреса каскада в Setup")
-            credentials = SshCredentials(str(data["login"]), int(connection["port"]), "", str(data["password"]))
+        credentials = await cascade_ssh_credentials(cascade, ssh_password)
     except Exception:
         result.update(detail="Нет подтверждённых SSH-реквизитов российского узла")
     else:

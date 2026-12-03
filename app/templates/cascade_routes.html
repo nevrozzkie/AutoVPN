@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="setup-page">
+<h1>Маршрутизация каскада</h1>
+{% if notice %}<p role="status">{{ notice }}</p>{% endif %}
+{% if error %}<p class="danger" role="alert">{{ error }}</p>{% endif %}
+<section class="panel">
+  <p>Получатель в списке RIPE с кодом RU выходит через российский VPS. Остальной IPv4-трафик идёт через EU.</p>
+  {% if routes.updated_at and routes.host == cascade.config.address %}
+    <p>Диапазонов через РФ: <strong>{{ routes.count }}</strong> · обновлено {{ routes.updated_at|msk }}.</p>
+  {% elif cascade.config.address %}
+    <p class="muted">Панель пока не применяла список к <code>{{ cascade.config.address }}</code>.</p>
+  {% endif %}
+  <form method="post">
+    <div class="grid">
+      <div>
+        <label for="cascade-force-ru">Всегда через РФ</label>
+        <textarea id="cascade-force-ru" name="ru" rows="7" maxlength="16000" spellcheck="false">{{ ru_input if ru_input is defined else routes.ru|default('') }}</textarea>
+      </div>
+      <div>
+        <label for="cascade-force-eu">Всегда через EU</label>
+        <textarea id="cascade-force-eu" name="eu" rows="7" maxlength="16000" spellcheck="false">{{ eu_input if eu_input is defined else routes.eu|default('') }}</textarea>
+      </div>
+    </div>
+    <p class="muted">Один IPv4 или CIDR на строку. При пересечении приоритет у EU. Во время применения возможна короткая пауза трафика.</p>
+    <button type="submit" {% if not cascade.config.enabled %}disabled{% endif %}>Обновить список RIPE и применить</button>
+  </form>
+  {% if not cascade.config.enabled %}<p><a href="/admin/setup">Включить каскад в Setup</a></p>{% endif %}
+</section>
+<p><a href="/admin">Вернуться в админку</a></p>
+</div>
+{% endblock %}
