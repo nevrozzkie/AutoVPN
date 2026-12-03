@@ -115,6 +115,12 @@ def test_pwa_import_links_preserve_subscription_url_and_amnezia_key(page_client)
     assert unquote(title) == 'AutoVPN · '+name
     amnezia = next(url for url in parsed.hrefs if url.startswith('vpn://'))
     assert amnezia == parsed.key and len(amnezia) > 100
+    assert 'autovpn-amnezia://open' in parsed.hrefs
+    for installer in ('amnezia-open-macos.command', 'amnezia-open-windows.ps1', 'amnezia-open-linux.sh'):
+        path = f'/static/downloads/{installer}'
+        assert path in parsed.hrefs
+        assert client.get(path).status_code == 200
+
     file_url = next(url for url in parsed.hrefs if '/amnezia-key/' in url)
     exported = client.get(file_url)
     assert exported.status_code == 200 and exported.text.strip() == amnezia

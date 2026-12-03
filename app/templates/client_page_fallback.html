@@ -112,15 +112,8 @@
         {% if amnezia_devices|selectattr('failed')|list %}<p class="warn">Изменение устройства не подтверждено. Обратитесь к администратору.</p>{% endif %}
         {% if selected_device.ready %}
 
-        <details class="technical-details">
-          <summary>Открыть AmneziaWG</summary>
-          <div class="downloads">
-            <a class="button" href="{{ amnezia_hiddify_import_url }}" rel="noreferrer">Открыть в Hiddify на компьютере ↗</a>
-            <a class="button secondary" href="{{ amnezia_vpn_download_url }}">Скачать .vpn для AmneziaVPN</a>
-            <a class="button secondary" href="{{ amnezia_vpn_key }}" rel="noreferrer">Открыть напрямую · Android ↗</a>
-          </div>
-          <p class="muted">В AmneziaVPN нажмите «+» и выберите скачанный файл настроек.</p>
-        </details>
+        {% set android_import_url = amnezia_vpn_key %}
+        {% include 'amnezia_desktop_open.html' %}
         <div class="credential-toolbar" role="group" aria-label="Ключ AmneziaVPN">
           <span class="credential-label">Ключ AmneziaVPN</span>
           <button type="button" class="secondary" onclick="copyClientValue(this, document.getElementById('amnezia-key').value)">Копировать</button>

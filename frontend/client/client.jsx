@@ -237,19 +237,33 @@ function Amnezia({ data, base, submit, navigate, busy, error }) {
     {!data.device_management_available && <p className="muted device-hint">Управление устройствами временно недоступно, пока применяется конфигурация VPN.</p>}
     {data.amnezia_devices.some(device => device.failed) && <p className="warn">Изменение устройства не подтверждено. Обратитесь к администратору.</p>}
     {selected.ready ? <>
-      <ImportDialog label="Открыть AmneziaWG" title="Подключить AmneziaWG">
-        <a className="button" href={data.amnezia_hiddify_import_url} rel="noreferrer">Открыть в Hiddify на компьютере ↗</a>
-        <p className="muted device-hint">Для Windows, macOS и Linux с установленным Hiddify 5.9 или новее.</p>
+      <ImportDialog label="Открыть в AmneziaVPN" title="Открыть AmneziaVPN">
+        <p>Скопируйте ключ, откройте AmneziaVPN и нажмите «+» → «Вставить».</p>
         <div className="downloads">
-          <a className="button secondary" href={data.amnezia_vpn_download_url}>Скачать .vpn для AmneziaVPN</a>
+          <CopyButton value={data.amnezia_vpn_key} label="Копировать ключ"/>
+          <a className="button" href="autovpn-amnezia://open">Открыть AmneziaVPN на компьютере ↗</a>
         </div>
-        <p className="muted device-hint">В AmneziaVPN нажмите «+», выберите файл настроек подключения и откройте скачанный файл.</p>
+        <details className="technical-details">
+          <summary>Настроить открытие на компьютере</summary>
+          <div>
+            <p>Запустите настройку один раз на компьютере с установленной AmneziaVPN.</p>
+            <ul>
+              <li><a href="/static/downloads/amnezia-open-macos.command" download>macOS</a> — в Терминале: <code>bash ~/Downloads/amnezia-open-macos.command</code>.</li>
+              <li><a href="/static/downloads/amnezia-open-windows.ps1" download>Windows</a> — в меню файла выберите «Запустить с помощью PowerShell».</li>
+              <li><a href="/static/downloads/amnezia-open-linux.sh" download>Linux</a> — в терминале: <code>sh ~/Downloads/amnezia-open-linux.sh</code>.</li>
+            </ul>
+          </div>
+        </details>
         <div className="downloads">
-          <a className="button secondary" href={data.amnezia_vpn_key} rel="noreferrer">Открыть напрямую · Android ↗</a>
+          <a className="button secondary" href={data.amnezia_vpn_key} rel="noreferrer">Прямой импорт · Android ↗</a>
+          <a className="button secondary" href={data.amnezia_vpn_download_url}>Скачать .vpn</a>
         </div>
-        <ManualImport label="Ключ AmneziaVPN" value={data.amnezia_vpn_key} copyLabel="Копировать ключ">
-          Скопируйте ключ, откройте AmneziaVPN и нажмите «+» → «Вставить».
-        </ManualImport>
+        <details className="technical-details">
+          <summary>Другой клиент</summary>
+          <div className="downloads">
+            <a className="button secondary" href={data.amnezia_hiddify_import_url} rel="noreferrer">Открыть AmneziaWG в Hiddify ↗</a>
+          </div>
+        </details>
       </ImportDialog>
       <KeyControls label="Ключ AmneziaVPN" value={data.amnezia_vpn_key} qr={data.amnezia_qr_url} revision={data.vpn_revision}/>
       <div className="downloads">

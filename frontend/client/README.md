@@ -10,3 +10,15 @@ npm run build --prefix frontend/client
 ```
 
 Коммитьте `app/static/client.js` вместе с исходником. На VPS для установки AutoVPN достаточно Python.
+
+### Запуск AmneziaVPN с компьютера
+
+Ссылка `autovpn-amnezia://open` запускает установленные пользователем клиент и
+локальный обработчик. Ключ копируется отдельно и вставляется в AmneziaVPN.
+В системную ссылку ключ и адрес подписки не входят.
+
+Настройка относится к текущему пользователю. Для удаления обработчика на macOS
+удалите `~/Applications/AutoVPN Amnezia Launcher.app`. На Windows удалите
+`HKCU\Software\Classes\autovpn-amnezia`. На Linux удалите
+`org.autovpn.AmneziaOpen.desktop` из каталога приложений пользователя и запись
+`x-scheme-handler/autovpn-amnezia` из его списка приложений по умолчанию.
