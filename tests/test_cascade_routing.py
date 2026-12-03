@@ -33,6 +33,8 @@ def test_russian_egress_precedes_tunnel_mark_and_tunnel_has_no_fallback(cascade_
     rules = render_ru_nftables(cascade_link, [IPv4Network("192.0.2.0/24")])
     assert rules.index("ip daddr @russian return") < rules.index("meta mark set")
     assert 'iifname "awg0" jump select_exit' in rules
+    assert 'ip saddr 10.204.42.1 ip daddr != @russian oifname != "autovpn-eu" drop' in rules
+    assert 'iifname "awg0" ip daddr != @russian oifname != "autovpn-eu" drop' in rules
     assert "type route hook output" not in rules
     assert ru_proxy_policy_rule(cascade_link)[6:8] == ("from", "10.204.42.1/32")
     assert render_ru_direct_routes([IPv4Network("192.0.2.0/24")]) == "route replace throw 192.0.2.0/24 table 42042\n"
@@ -62,3 +64,5 @@ def test_installers_validate_syntax_and_only_ru_gets_policy_routes(cascade_link)
         assert "wg syncconf autovpn-eu" in script
     assert "route replace unreachable default" in russian
     assert "route replace unreachable default" not in european
+    assert "ManageForeignRoutingPolicyRules=no" in russian
+    assert "ManageForeignRoutingPolicyRules=no" not in european

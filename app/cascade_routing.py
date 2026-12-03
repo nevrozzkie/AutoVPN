@@ -38,6 +38,14 @@ def render_ru_nftables(link: CascadeLink, russian_networks: Iterable[IPv4Network
         type filter hook prerouting priority mangle; policy accept;
         iifname "awg0" jump select_exit
     }}
+    chain protect_proxy_egress {{
+        type filter hook output priority filter; policy accept;
+        ip saddr {link.ru_address} ip daddr != @russian oifname != "{INTERFACE}" drop
+    }}
+    chain protect_client_egress {{
+        type filter hook forward priority filter; policy accept;
+        iifname "awg0" ip daddr != @russian oifname != "{INTERFACE}" drop
+    }}
     chain egress {{
         type nat hook postrouting priority srcnat - 5; policy accept;
         oifname "{INTERFACE}" meta mark & {MASK} == {MARK} snat to {link.ru_address}

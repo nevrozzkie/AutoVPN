@@ -31,6 +31,7 @@ def render_cascade_node_install(
     reset = "add table ip autovpn_cascade\ndelete table ip autovpn_cascade\n"
     route_setup = ""
     route_install = ""
+    networkd_install = ""
     if ru_node:
         reset += "add table ip6 autovpn_cascade\ndelete table ip6 autovpn_cascade\n"
         routes = "\n".join(shlex.join(command) for command in ru_route_commands())
@@ -46,6 +47,17 @@ ip -4 -batch /etc/autovpn/cascade-routes.batch
             route_setup += f"""\
 if [ -z "$({shlex.join(find_rule)})" ]; then
   {shlex.join(rule)}
+fi
+"""
+        networkd_install = """\
+if systemctl is-active --quiet systemd-networkd.service; then
+  install -d -m 0755 /etc/systemd/networkd.conf.d
+  cat >"$stage/networkd.conf" <<'AUTOVPN_NETWORKD'
+[Network]
+ManageForeignRoutes=no
+ManageForeignRoutingPolicyRules=no
+AUTOVPN_NETWORKD
+  install -m 0644 "$stage/networkd.conf" /etc/systemd/networkd.conf.d/80-autovpn-cascade.conf
 fi
 """
     return f"""#!/usr/bin/env bash
@@ -72,6 +84,7 @@ nft --check --file "$stage/cascade.nft"
 install -m 0600 "$stage/{INTERFACE}.conf" /etc/wireguard/{INTERFACE}.conf
 install -m 0600 "$stage/cascade.nft" /etc/autovpn/cascade.nft
 {route_install}
+{networkd_install}
 
 cat >/usr/local/libexec/autovpn-cascade-routing <<'AUTOVPN_ROUTE'
 #!/usr/bin/env bash
