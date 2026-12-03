@@ -1,6 +1,8 @@
 import asyncio
 import hashlib
 import io
+import subprocess
+import tarfile
 from dataclasses import replace
 
 import pytest
@@ -49,23 +51,38 @@ def test_private_deploy_inspects_ssh_and_never_uses_upstream_installers(tmp_path
     monkeypatch.setattr(eu_install, "run_remote_command", inspect)
     rendered = []
 
-    def render(component, cache, asset):
-        rendered.append((component, cache, asset))
+    def render(component, asset):
+        rendered.append((component, asset))
         return "# private Hysteria asset"
 
     monkeypatch.setattr(vpn_artifacts, "render_cached_install", render)
-    script = asyncio.run(eu_install.prepare_eu_deploy_script("203.0.113.12", config, transactional=True))
-    assert rendered == [("hysteria", tmp_path, vpn_artifacts.ASSETS["x86_64"]["hysteria"])]
+    monkeypatch.setattr(vpn_artifacts, "read_asset", lambda cache, asset: b"mock binary")
+    bundle = asyncio.run(eu_install.prepare_eu_deploy_script("203.0.113.12", config, transactional=True))
+    with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz") as archive:
+        assert archive.getnames() == ["install.sh", "hysteria"]
+        assert archive.extractfile("hysteria").read() == b"mock binary"
+        script = archive.extractfile("install.sh").read().decode()
+    assert rendered == [("hysteria", vpn_artifacts.ASSETS["x86_64"]["hysteria"])]
     assert "private Hysteria asset" in script
     assert "github.com" not in script
     assert "get.hy2.sh" not in script
 
 
-def test_private_install_script_verifies_digest_without_fetching_on_vps(tmp_path, monkeypatch):
+def test_private_install_script_verifies_digest_without_fetching_on_vps():
     asset = vpn_artifacts.ASSETS["x86_64"]["xray"]
-    monkeypatch.setattr(vpn_artifacts, "read_asset", lambda cache, pin: b"mock VPN binary")
-    script = vpn_artifacts.render_cached_install("xray", tmp_path, asset)
+    script = vpn_artifacts.render_cached_install("xray", asset)
     assert asset.sha256 in script
     assert "sha256sum --check --status" in script
     assert "curl" not in script
     assert "User=xray" in script
+
+
+def test_ssh_archive_runs_the_installer_from_private_staging():
+    bundle = vpn_artifacts.bundle_install_script(
+        'cat "$AUTOVPN_ARTIFACT_STAGING/hysteria"\n', {"hysteria": bytes(range(256))},
+    )
+    run = subprocess.run(
+        ["sh", "-c", eu_install.ssh_deployment_command(bundle)],
+        input=bundle, capture_output=True, check=True,
+    )
+    assert run.stdout == bytes(range(256))

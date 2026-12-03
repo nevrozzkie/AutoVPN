@@ -421,19 +421,20 @@ def build_eu_deploy_script(
 
 async def prepare_eu_deploy_script(
     host: str, config: CapturedVpnConfig, *, transactional: bool,
-) -> str:
+) -> str | bytes:
     """Prepare a private artifact payload only for a managed SSH deployment."""
     cache_dir = settings.vpn_artifact_cache_dir
     if not cache_dir:
         return build_eu_deploy_script(config, transactional=transactional)
 
-    from app.vpn_artifacts import ASSETS, render_cached_install
+    from app.vpn_artifacts import ASSETS, bundle_install_script, read_asset, render_cached_install
 
     enabled = {
         "xray": config.vless.protocol.enabled,
         "hysteria": config.hysteria.protocol.enabled,
     }
     cached_installs = {}
+    artifacts = {}
     if any(enabled.values()):
         code, output = await run_remote_command(
             host,
@@ -451,10 +452,21 @@ if [ -x /usr/local/bin/hysteria ] && [ "$(systemctl show hysteria-server.service
         if missing and architecture not in ASSETS:
             raise EuInstallError("No pinned VPN release artifacts for the server architecture")
         for component in missing:
-            cached_installs[component] = await asyncio.to_thread(
-                render_cached_install, component, Path(cache_dir), ASSETS[architecture][component],
-            )
-    return render_transactional_install_script(config, cached_installs=cached_installs)
+            asset = ASSETS[architecture][component]
+            artifacts[component] = await asyncio.to_thread(read_asset, Path(cache_dir), asset)
+            cached_installs[component] = render_cached_install(component, asset)
+    script = render_transactional_install_script(config, cached_installs=cached_installs)
+    if artifacts:
+        return await asyncio.to_thread(bundle_install_script, script, artifacts)
+    return script
+
+
+def ssh_deployment_command(payload: str | bytes) -> str:
+    if isinstance(payload, bytes):
+        from app.vpn_artifacts import SSH_ARCHIVE_INSTALL
+
+        return SSH_ARCHIVE_INSTALL
+    return "bash -s"
 
 
 def build_ssh_command(host: str, remote_command: str = "printf 'autovpn-ssh-ok\\n' && uname -a") -> list[str]:
@@ -564,7 +576,7 @@ def _redact_password(text: str, password: str) -> str:
 def _ssh_exec_system_password(
     host: str,
     command: str,
-    stdin_data: str = "",
+    stdin_data: str | bytes = "",
     command_timeout: float | None = None,
 ) -> tuple[int, str]:
     password = eu_ssh_password()
@@ -590,7 +602,7 @@ def _ssh_exec_system_password(
         )
         result = subprocess.run(
             build_ssh_command(host, command),
-            input=stdin_data.encode("utf-8"),
+            input=stdin_data.encode("utf-8") if isinstance(stdin_data, str) else stdin_data,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             env=env,
@@ -657,7 +669,7 @@ def _build_verified_ssh_client(paramiko):  # type: ignore[no-untyped-def]
 def _ssh_exec(
     host: str,
     command: str,
-    stdin_data: str = "",
+    stdin_data: str | bytes = "",
     command_timeout: float | None = None,
 ) -> tuple[int, str]:
     import paramiko
@@ -756,15 +768,15 @@ def _ssh_exec(
 
 def _run_script_over_ssh(
     host: str,
-    script: str,
+    script: str | bytes,
     timeout: float | None = None,
 ) -> tuple[int, str]:
-    return _ssh_exec(host, "bash -s", script, command_timeout=timeout)
+    return _ssh_exec(host, ssh_deployment_command(script), script, command_timeout=timeout)
 
 
 async def _run_script_over_ssh_async(
     host: str,
-    script: str,
+    script: str | bytes,
     timeout: float,
 ) -> tuple[int, str]:
     return await asyncio.to_thread(_run_script_over_ssh, host, script, timeout)
@@ -773,7 +785,7 @@ async def _run_script_over_ssh_async(
 async def _run_deploy_with_heartbeat(
     operation_id: int,
     host: str,
-    script: str | Callable[[], Awaitable[str]],
+    script: str | bytes | Callable[[], Awaitable[str | bytes]],
     *,
     timeout: float,
     heartbeat_interval: float,
@@ -783,7 +795,7 @@ async def _run_deploy_with_heartbeat(
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     async def deploy() -> tuple[int, str]:
-        payload = script if isinstance(script, str) else await script()
+        payload = await script() if callable(script) else script
         return await _run_script_over_ssh_async(host, payload, timeout)
 
     task = asyncio.create_task(deploy())
@@ -819,7 +831,7 @@ async def _run_deploy_with_heartbeat(
 async def run_remote_command(
     host: str,
     command: str,
-    stdin_data: str = "",
+    stdin_data: str | bytes = "",
     timeout: float | None = None,
 ) -> tuple[int, str]:
     if timeout is None:
@@ -839,7 +851,7 @@ async def run_eu_install(operation_id: int) -> None:
         host = str(operation["target_host"] or "")
         transactional = transactional_vpn_apply_enabled() or bool(settings.vpn_artifact_cache_dir)
 
-        async def script() -> str:
+        async def script() -> str | bytes:
             return await prepare_eu_deploy_script(host, config, transactional=transactional)
         update_install_operation(
             operation_id,

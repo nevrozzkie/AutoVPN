@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.db import get_db, now_iso, set_setting, update_operation
-from app.eu_install import (prepare_eu_deploy_script, run_remote_command,
+from app.eu_install import (prepare_eu_deploy_script, run_remote_command, ssh_deployment_command,
                             SshHostKeyMismatch, SshConnectError, SshAuthenticationError)
 from app.ip_change import (
     IpChangeError, IpRotationTiming, Sleeper, _ensure_bound_revision_current,
@@ -80,7 +80,7 @@ async def _deploy(operation_id: int, host: str, config: CapturedVpnConfig) -> No
     timeout = float(vpn_deploy_timeout_seconds())
     async def deploy() -> tuple[int, str]:
         script = await prepare_eu_deploy_script(host, config, transactional=True)
-        return await run_remote_command(host, "bash -s", stdin_data=script, timeout=timeout)
+        return await run_remote_command(host, ssh_deployment_command(script), stdin_data=script, timeout=timeout)
 
     task = asyncio.create_task(deploy())
     try:

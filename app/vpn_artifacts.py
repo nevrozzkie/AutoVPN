@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
+import io
 import os
+import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,14 @@ from urllib.request import Request, urlopen
 
 XRAY_VERSION = "26.7.28"
 HYSTERIA_VERSION = "2.14.0"
+
+SSH_ARCHIVE_INSTALL = """set -eu
+umask 077
+workspace=$(mktemp -d)
+trap 'rm -rf -- "$workspace"' EXIT
+tar --no-same-owner --no-same-permissions -xzf - -C "$workspace"
+AUTOVPN_ARTIFACT_STAGING="$workspace" bash "$workspace/install.sh"
+"""
 
 
 @dataclass(frozen=True)
@@ -79,27 +88,38 @@ def read_asset(cache_dir: Path, asset: ReleaseAsset) -> bytes:
     return content
 
 
-def render_cached_install(component: str, cache_dir: Path, asset: ReleaseAsset) -> str:
-    encoded = base64.encodebytes(read_asset(cache_dir, asset)).decode("ascii")
-    payload = f"""base64 -d >"$workspace/release" <<'AUTOVPN_ASSET'
-{encoded}AUTOVPN_ASSET
-printf '%s  %s\n' '{asset.sha256}' "$workspace/release" | sha256sum --check --status
+def bundle_install_script(script: str, artifacts: dict[str, bytes]) -> bytes:
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz", compresslevel=3) as archive:
+        for name, data in {"install.sh": script.encode("utf-8"), **artifacts}.items():
+            member = tarfile.TarInfo(name)
+            member.mode = 0o600
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    return output.getvalue()
+
+
+def render_cached_install(component: str, asset: ReleaseAsset) -> str:
+    payload = f"""release="${{AUTOVPN_ARTIFACT_STAGING:?}}/{component}"
+printf '%s  %s\n' '{asset.sha256}' "$release" | sha256sum --check --status
 """
     if component == "xray":
         name, user, command = "xray", "xray", "xray run -config /usr/local/etc/xray/config.json"
-        unpack = """unzip -p "$workspace/release" xray >"$workspace/xray"
+        environment = "Environment=XRAY_LOCATION_ASSET=/usr/local/share/xray\n"
+        unpack = """unzip -p "$release" xray >"$workspace/xray"
 install -d -m 0755 /usr/local/etc/xray /usr/local/share/xray
 for asset_name in geoip.dat geosite.dat; do
-  unzip -p "$workspace/release" "$asset_name" >"$workspace/$asset_name"
+  unzip -p "$release" "$asset_name" >"$workspace/$asset_name"
   install -m 0644 "$workspace/$asset_name" "/usr/local/share/xray/$asset_name"
 done
 install -m 0755 "$workspace/xray" /usr/local/bin/xray
 """
     elif component == "hysteria":
         name, user, command = "hysteria-server", "hysteria", "hysteria server --config /etc/hysteria/config.yaml"
+        environment = ""
         unpack = """install -d -m 0755 /etc/hysteria
 if [ ! -d /etc/autovpn ]; then install -d -m 0755 /etc/autovpn; fi
-install -m 0755 "$workspace/release" /usr/local/bin/hysteria
+install -m 0755 "$release" /usr/local/bin/hysteria
 """
     else:
         raise ValueError("Unknown VPN artifact component")
@@ -119,7 +139,7 @@ Wants=network-online.target
 User={user}
 Group={user}
 ExecStart=/usr/local/bin/{command}
-AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW
+{environment}AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_ADMIN CAP_NET_RAW
 NoNewPrivileges=true
 Restart=on-failure
