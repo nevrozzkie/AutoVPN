@@ -210,7 +210,9 @@
     <a class="button" href="/admin/ip/confirm">{{ 'Создать первый бокс' if first_sprintbox_box() else 'Обновить IP' }}</a>
     <a class="button" href="/admin/ip">{{ 'Боксы SprintBOX' if vps_provider() == 'sprintbox' else 'Ручной режим IP' }}</a>
   {% endif %}
-  <a class="action-bar-end" href="/admin/install/script">Скачать скрипт установки</a>
+  {% if not private_vpn_artifacts %}
+    <a class="action-bar-end" href="/admin/install/script">Скачать скрипт установки</a>
+  {% endif %}
 </div>
 
 {% if install_running %}

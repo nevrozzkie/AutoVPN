@@ -26,6 +26,7 @@ def _get_bool(name: str, default: bool = False) -> bool:
 @dataclass(frozen=True)
 class Settings:
     database_path: str = os.getenv("DATABASE_PATH", "./data/autovpn.sqlite3")
+    vpn_artifact_cache_dir: str = os.getenv("VPN_ARTIFACT_CACHE_DIR", "").strip()
 
     admin_username: str = os.getenv("ADMIN_USERNAME", "admin")
     admin_password: str = os.getenv("ADMIN_PASSWORD", "")

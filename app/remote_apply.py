@@ -563,7 +563,9 @@ echo "[autovpn] VPN configuration revision {revision} applied; backup $BACKUP_ID
 """
 
 
-def _bootstrap_body(config: CapturedVpnConfig) -> str:
+def _bootstrap_body(
+    config: CapturedVpnConfig, *, cached_installs: dict[str, str] | None = None,
+) -> str:
     install_xray = config.vless.protocol.enabled
     install_hysteria = config.hysteria.protocol.enabled
     install_awg = config.amnezia.protocol.enabled
@@ -581,6 +583,8 @@ def _bootstrap_body(config: CapturedVpnConfig) -> str:
         )
     if install_awg:
         requirements.append("! command -v awg-quick >/dev/null 2>&1")
+    if cached_installs:
+        requirements.append("true")
     condition = " || ".join(requirements)
     xray = (
         'if ! command -v xray >/dev/null 2>&1; then\n'
@@ -594,6 +598,9 @@ def _bootstrap_body(config: CapturedVpnConfig) -> str:
         if install_hysteria
         else ":"
     )
+    if cached_installs is not None:
+        xray = cached_installs.get("xray", ":")
+        hysteria = cached_installs.get("hysteria", ":")
     awg = "install_amneziawg" if install_awg else ":"
     return f"""ROOT="${{AUTOVPN_ROOT:-}}"
 BOOTSTRAP_MARKER="$ROOT/var/lib/autovpn/bootstrap-v1"
@@ -666,6 +673,7 @@ def render_bootstrap_script(config: CapturedVpnConfig) -> str:
 
 def render_transactional_install_script(
     config: CapturedVpnConfig, *, cascade_source: IPv4Address | None = None,
+    cached_installs: dict[str, str] | None = None,
 ) -> str:
     apply_script = render_config_apply_script(
         config, revision=config.revision, cascade_source=cascade_source,
@@ -673,7 +681,7 @@ def render_transactional_install_script(
     apply_body = apply_script.split("\n", 3)[-1]
     return (
         "#!/usr/bin/env bash\nset -Eeuo pipefail\n\n"
-        + _bootstrap_body(config)
+        + _bootstrap_body(config, cached_installs=cached_installs)
         + "\n"
         + apply_body
     )

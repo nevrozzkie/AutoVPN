@@ -10,9 +10,12 @@ import socket
 import subprocess
 import tempfile
 import time
+from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from app.amnezia import render_amnezia_server_config
+from app.config import settings
 from app.hysteria_auth import render_hysteria_server_auth
 from app.db import (
     get_setting,
@@ -416,6 +419,44 @@ def build_eu_deploy_script(
     return build_eu_install_script(config)
 
 
+async def prepare_eu_deploy_script(
+    host: str, config: CapturedVpnConfig, *, transactional: bool,
+) -> str:
+    """Prepare a private artifact payload only for a managed SSH deployment."""
+    cache_dir = settings.vpn_artifact_cache_dir
+    if not cache_dir:
+        return build_eu_deploy_script(config, transactional=transactional)
+
+    from app.vpn_artifacts import ASSETS, render_cached_install
+
+    enabled = {
+        "xray": config.vless.protocol.enabled,
+        "hysteria": config.hysteria.protocol.enabled,
+    }
+    cached_installs = {}
+    if any(enabled.values()):
+        code, output = await run_remote_command(
+            host,
+            """printf 'arch=%s\n' "$(uname -m)"
+if [ -x /usr/local/bin/xray ] && [ "$(systemctl show xray.service -p LoadState --value)" = loaded ]; then echo xray=installed; fi
+if [ -x /usr/local/bin/hysteria ] && [ "$(systemctl show hysteria-server.service -p LoadState --value)" = loaded ]; then echo hysteria=installed; fi
+""",
+            timeout=float(ssh_connect_timeout_seconds()),
+        )
+        if code:
+            raise EuInstallError("Could not inspect installer requirements on the VPN server")
+        lines = output.splitlines()
+        architecture = next((line[5:] for line in lines if line.startswith("arch=")), "")
+        missing = [name for name, active in enabled.items() if active and f"{name}=installed" not in lines]
+        if missing and architecture not in ASSETS:
+            raise EuInstallError("No pinned VPN release artifacts for the server architecture")
+        for component in missing:
+            cached_installs[component] = await asyncio.to_thread(
+                render_cached_install, component, Path(cache_dir), ASSETS[architecture][component],
+            )
+    return render_transactional_install_script(config, cached_installs=cached_installs)
+
+
 def build_ssh_command(host: str, remote_command: str = "printf 'autovpn-ssh-ok\\n' && uname -a") -> list[str]:
     if not host:
         raise EuInstallError("EU SSH host is not configured and current_ip is empty")
@@ -732,7 +773,7 @@ async def _run_script_over_ssh_async(
 async def _run_deploy_with_heartbeat(
     operation_id: int,
     host: str,
-    script: str,
+    script: str | Callable[[], Awaitable[str]],
     *,
     timeout: float,
     heartbeat_interval: float,
@@ -741,7 +782,11 @@ async def _run_deploy_with_heartbeat(
     heartbeat_interval = max(0.01, min(float(heartbeat_interval), timeout))
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    task = asyncio.create_task(_run_script_over_ssh_async(host, script, timeout))
+    async def deploy() -> tuple[int, str]:
+        payload = script if isinstance(script, str) else await script()
+        return await _run_script_over_ssh_async(host, payload, timeout)
+
+    task = asyncio.create_task(deploy())
     try:
         while True:
             remaining = deadline - loop.time()
@@ -792,8 +837,10 @@ async def run_eu_install(operation_id: int) -> None:
     try:
         operation, config = load_install_snapshot(operation_id)
         host = str(operation["target_host"] or "")
-        transactional = transactional_vpn_apply_enabled()
-        script = build_eu_deploy_script(config, transactional=transactional)
+        transactional = transactional_vpn_apply_enabled() or bool(settings.vpn_artifact_cache_dir)
+
+        async def script() -> str:
+            return await prepare_eu_deploy_script(host, config, transactional=transactional)
         update_install_operation(
             operation_id,
             status="RUNNING",

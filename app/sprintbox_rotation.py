@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.db import get_db, now_iso, set_setting, update_operation
-from app.eu_install import (build_eu_deploy_script, run_remote_command,
+from app.eu_install import (prepare_eu_deploy_script, run_remote_command,
                             SshHostKeyMismatch, SshConnectError, SshAuthenticationError)
 from app.ip_change import (
     IpChangeError, IpRotationTiming, Sleeper, _ensure_bound_revision_current,
@@ -78,9 +78,11 @@ async def _wait_task(client: SprintboxClient, task: str, operation_id: int, step
 async def _deploy(operation_id: int, host: str, config: CapturedVpnConfig) -> None:
     # A new box needs binaries and services as well as configuration files.
     timeout = float(vpn_deploy_timeout_seconds())
-    task = asyncio.create_task(run_remote_command(
-        host, "bash -s", stdin_data=build_eu_deploy_script(config, transactional=True), timeout=timeout,
-    ))
+    async def deploy() -> tuple[int, str]:
+        script = await prepare_eu_deploy_script(host, config, transactional=True)
+        return await run_remote_command(host, "bash -s", stdin_data=script, timeout=timeout)
+
+    task = asyncio.create_task(deploy())
     try:
         async with asyncio.timeout(timeout + 1):
             while True:
