@@ -327,11 +327,17 @@ async def _provision_box(operation_id: int, config: CapturedVpnConfig, bound: di
         await _step(operation_id, "port_forwarding")
         forwarding = await reconcile_port_forwarding(ip, new_config, strict=True, new_box=True)
     _check_binding(bound)
+    from app.cascade import get_status as get_cascade_status
+    from app.cascade_sync import sync_after_eu_change
+
+    previous_cascade = get_cascade_status()
     revision = publish_ip_change(operation_id, ip, health, sprintbox_box_name=name,
                                  sprintbox_ssh_key_path=ssh.credentials.key_path,
                                  port_forwarding_result=forwarding)
+    with use_ssh_credentials(ssh.credentials):
+        cascade_warning = await sync_after_eu_change(previous_cascade, revision)
     update_operation(operation_id, status="DONE", current_step="awaiting_user_review",
-                     action_state="AWAITING_USER_REVIEW", published_revision=revision, error_message="")
+                     action_state="AWAITING_USER_REVIEW", published_revision=revision, error_message=cascade_warning)
 
 
 async def _resume_ssh_wait(operation_id: int, config: CapturedVpnConfig,

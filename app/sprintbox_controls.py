@@ -125,9 +125,15 @@ async def run_anchor_promotion(operation_id: int, *, timing: IpRotationTiming | 
             forwarding = await reconcile_port_forwarding(bound['target_ip'], new_config, strict=True)
         with get_db() as db:
             _validate_promotion(db, bound)
-        publish_ip_change(operation_id, bound['target_ip'], health, sprintbox_box_name=bound['target_box'],
+        from app.cascade import get_status as get_cascade_status
+        from app.cascade_sync import sync_after_eu_change
+
+        previous_cascade = get_cascade_status()
+        revision = publish_ip_change(operation_id, bound['target_ip'], health, sprintbox_box_name=bound['target_box'],
                           sprintbox_ssh_key_path=ssh.credentials.key_path, port_forwarding_result=forwarding)
-        update_operation(operation_id, status='DONE', action_state='DONE', current_step='done', error_message='')
+        with use_ssh_credentials(ssh.credentials):
+            cascade_warning = await sync_after_eu_change(previous_cascade, revision)
+        update_operation(operation_id, status='DONE', action_state='DONE', current_step='done', error_message=cascade_warning)
     except Exception as exc:
         message = sanitize_error(exc, *(cfg[k] for k in ('login', 'key')) if cfg else ())
         update_operation(operation_id, status='FAILED', action_state='FAILED', current_step='failed', error_message=message)

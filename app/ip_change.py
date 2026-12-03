@@ -542,10 +542,15 @@ async def run_ip_change(
 
         _ensure_bound_revision_current(config.revision)
         await _step(operation_id, "update_current_ip")
+        from app.cascade import get_status as get_cascade_status
+        from app.cascade_sync import sync_after_eu_change
+
+        previous_cascade = get_cascade_status()
         published_revision = publish_ip_change(
             operation_id, new_ip_address, healthcheck_result, port_forwarding_result=forwarding
         )
 
+        cascade_warning = await sync_after_eu_change(previous_cascade, published_revision)
         cleanup_warning = ""
         cleanup_ambiguous = False
         requires_manual_verification = config.amnezia.protocol.enabled
@@ -592,7 +597,7 @@ async def run_ip_change(
                 else "CLEANUP_AMBIGUOUS" if cleanup_ambiguous else "DONE"
             ),
             published_revision=published_revision,
-            cleanup_warning=cleanup_warning,
+            cleanup_warning="; ".join(filter(None, (cleanup_warning, cascade_warning))),
             error_message="",
         )
     except Exception as exc:
