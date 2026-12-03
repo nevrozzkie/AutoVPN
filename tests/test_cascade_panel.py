@@ -158,7 +158,7 @@ def test_rotation_keeps_old_ip_until_new_tunnel_passes(monkeypatch):
     monkeypatch.setattr(cascade_rotation, "pin_existing_host", lambda *args: None)
     monkeypatch.setattr(cascade_rotation, "load_link", lambda *args: None)
     monkeypatch.setattr("app.cascade_sync.load_link", lambda *args: None)
-    monkeypatch.setattr(cascade_rotation, "render_cascade_node_install", lambda _: "install")
+    monkeypatch.setattr(cascade_rotation, "render_cascade_node_install", lambda *args, **kwargs: "install")
 
     async def scenario():
         await cascade.diagnose(config, publish=True)

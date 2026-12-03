@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from ipaddress import IPv4Address
 import errno
 import json
 import os
@@ -421,13 +422,15 @@ def build_eu_deploy_script(
 
 
 async def prepare_eu_deploy_script(
-    host: str, config: CapturedVpnConfig, *, transactional: bool,
+    host: str, config: CapturedVpnConfig, *, transactional: bool, cascade_source: IPv4Address | None = None,
 ) -> str | bytes:
     """Prepare a private artifact payload only for a managed SSH deployment."""
     cache_dir = settings.vpn_artifact_cache_dir
     if not cache_dir:
         if settings.vpn_apt_relay_enabled:
             raise EuInstallError("VPN_APT_RELAY_ENABLED requires VPN_ARTIFACT_CACHE_DIR")
+        if cascade_source is not None:
+            return render_transactional_install_script(config, cascade_source=cascade_source)
         return build_eu_deploy_script(config, transactional=transactional)
 
     from app.vpn_artifacts import ASSETS, bundle_install_script, read_asset, render_cached_install
@@ -458,7 +461,7 @@ if [ -x /usr/local/bin/hysteria ] && [ "$(systemctl show hysteria-server.service
             asset = ASSETS[architecture][component]
             artifacts[component] = await asyncio.to_thread(read_asset, Path(cache_dir), asset)
             cached_installs[component] = render_cached_install(component, asset)
-    script = render_transactional_install_script(config, cached_installs=cached_installs)
+    script = render_transactional_install_script(config, cached_installs=cached_installs, cascade_source=cascade_source)
     if artifacts or settings.vpn_apt_relay_enabled:
         return await asyncio.to_thread(bundle_install_script, script, artifacts)
     return script

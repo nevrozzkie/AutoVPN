@@ -1,31 +1,47 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Сменить IP каскада</h1>
-<p>Российский VPS OneDash · <code>{{ cascade.config.address }}</code></p>
-{% if error %}
-  <p class="danger" role="alert">{{ error }}</p>
+<p>Текущий российский VPS OneDash · <code>{{ cascade.config.address }}</code></p>
+{% if notice %}<p role="status">{{ notice }}</p>{% endif %}
+{% if error %}<p class="danger" role="alert">{{ error }}</p>{% endif %}
+{% if cascade.retired %}
+  <h2>Проверка и удаление старого VPS</h2>
+  <p>Проверьте подключение через новый адрес. Старый VPS <code>{{ cascade.retired.ip }}</code> пока сохранён.</p>
+  <form method="post" action="/admin/cascade/rotate/cleanup">
+    <input type="hidden" name="old_id" value="{{ cascade.retired.id }}">
+    {% if cascade.retired.delete_sent %}
+      <button type="submit">Проверить завершение удаления</button>
+    {% elif refund %}
+      <p>Возврат {{ refund.refund_amount }} {{ refund.currency }} · Осталось дней {{ refund.days_left }} · Досрочное удаление {{ 'да' if refund.early_delete else 'нет' }}</p>
+      {% if refund.early_delete_fee %}<p>Комиссия {{ refund.early_delete_fee }} {{ refund.currency }}</p>{% endif %}
+      <label class="check-label"><input type="checkbox" name="confirm" value="true" required> Проверил новый VPS и подтверждаю удаление старого</label>
+      <button type="submit">Удалить старый VPS</button>
+    {% endif %}
+  </form>
 {% elif cascade.pending %}
-  <p>Новый адрес <code>{{ cascade.pending.ip }}</code>. Панель проверяет назначение и восстанавливает туннель.</p>
-  {% if cascade.pending.status == 'payment_required' %}<p>OneDash ожидает оплату. Откройте заказ в кабинете OneDash.</p>{% endif %}
+  {% if cascade.pending.kind == 'replacement' %}
+    {% if cascade.pending.order_id %}<p>Заказ OneDash №{{ cascade.pending.order_id }}. Панель готовит новый VPS.</p>
+    {% else %}<p>Проверьте заказ в кабинете OneDash. Повторная покупка не запускается автоматически.</p>{% endif %}
+  {% else %}
+    <p>Ожидаем ранее запрошенный адрес <code>{{ cascade.pending.ip }}</code>.</p>
+    {% if cascade.pending.status == 'payment_required' %}<p>OneDash ожидает оплату заказа.</p>{% endif %}
+  {% endif %}
   {% if cascade.pending.detail %}<p class="warning">{{ cascade.pending.detail }}</p>{% endif %}
   <form method="post" action="/admin/cascade/rotate/check"><button type="submit">Проверить сейчас</button></form>
-{% elif options.requires_recreate %}
-  <p>OneDash требует пересоздать этот VPS. Смена адреса из AutoVPN недоступна.</p>
-{% elif options.requires_recreate is sameas false and options.choices %}
+{% elif offers %}
   <form method="post">
-    <label for="cascade-new-ip">Новый IPv4</label>
-    <select name="new_ip" id="cascade-new-ip" required>
-      {% for choice in options.choices if choice.value == choice.ip %}
-        <option value="{{ choice.ip }}">{{ choice.ip }}</option>
+    <label for="cascade-offer">Тариф нового VPS в Москве</label>
+    <select name="offer" id="cascade-offer" required>
+      {% for offer in offers %}
+        <option value="{{ offer.id }}:{{ offer.period }}">{{ offer.name }} · {{ offer.period }} дн. · тариф {{ offer.price }} ₽</option>
       {% endfor %}
     </select>
-    {% if options.price is defined %}<p>Стоимость по данным OneDash: {{ options.price }} {{ options.currency or "" }}</p>{% endif %}
-    <p>Во время смены адреса возможен перерыв. Панель сохранит новый IP после проверки туннеля.</p>
-    <label class="check-label"><input type="checkbox" name="confirm" value="true" required> Подтверждаю запрос в OneDash</label>
-    <button type="submit">Отправить запрос</button>
+    <p>AutoVPN закажет новый VPS с выделенным IPv4. OneDash рассчитает итоговую стоимость с выделенным IP и спишет её с баланса. Старый сервер останется доступен до подтверждения удаления.</p>
+    <label class="check-label"><input type="checkbox" name="confirm" value="true" required> Подтверждаю покупку нового VPS с выделенным IPv4</label>
+    <button type="submit">Создать и проверить новый VPS</button>
   </form>
-{% else %}
-  <p>OneDash не вернул доступных IPv4.</p>
+{% elif not error %}
+  <p>OneDash не вернул доступных тарифов.</p>
 {% endif %}
 <p><a href="/admin">Вернуться в админку</a></p>
 {% endblock %}

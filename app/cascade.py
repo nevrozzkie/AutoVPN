@@ -70,6 +70,7 @@ def get_status() -> dict:
         direct = json.loads(_read(db, _PREFIX + "direct_eu", "{}"))
         if direct.get("host") != current or not revision or direct.get("revision") != revision["desired_revision"]:
             direct = {}
+        retired = json.loads(_read(db, _PREFIX + "retired", "{}"))
         published = json.loads(_read(db, _PREFIX + "published", "{}"))
         return {
             "config": config,
@@ -78,6 +79,7 @@ def get_status() -> dict:
             "publishing": bool(revision and _matches(published, config, current, revision["desired_revision"])),
             "api_configured": bool(_read(db, _PREFIX + "token")),
             "ssh_password_configured": bool(_read(db, _PREFIX + "ssh_password")),
+            "retired": retired,
             "pending": json.loads(_read(db, _PREFIX + "rotation", "{}")),
         }
 
@@ -266,6 +268,15 @@ fi
             revision = db.execute("SELECT desired_revision,applied_revision FROM vpn_state WHERE singleton=1").fetchone()
             if not revision or any(revision[key] != config.revision for key in ("desired_revision", "applied_revision")):
                 raise ValueError("Сначала примените текущую VPN-конфигурацию")
+            if "new_vps_id" in rotation:
+                _write(db, _PREFIX + "retired", json.dumps({
+                    "id": original.vps_id, "ip": original.address, "replacement_id": rotation["new_vps_id"],
+                    "replacement_ip": cascade.address,
+                }))
+                _write(db, _PREFIX + "vps_id", str(rotation["new_vps_id"]))
+                _write(db, _PREFIX + "eu_slot", str(rotation["slot"]))
+                _write(db, _PREFIX + "ssh_key", "")
+                _write(db, _PREFIX + "ssh_password", "")
             _write(db, _PREFIX + "address", cascade.address)
             _write(db, _PREFIX + "rotation", "{}")
             _write(db, _PREFIX + "published", "{}")
@@ -390,8 +401,12 @@ async def monitor_cascade() -> None:
         try:
             status = get_status()
             if status["pending"]:
-                from app.cascade_rotation import reconcile
-                await reconcile()
+                if status["pending"].get("kind") == "replacement":
+                    from app.cascade_replacement import reconcile_replacement
+                    await reconcile_replacement()
+                else:
+                    from app.cascade_rotation import reconcile
+                    await reconcile()
             elif status["config"].enabled:
                 config = capture_vpn_config()
                 if config.current_ip:

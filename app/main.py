@@ -849,40 +849,61 @@ async def admin_apply_cascade_routes(
 
 @app.get("/admin/cascade/rotate", response_class=HTMLResponse)
 async def admin_cascade_rotate_page(request: Request, _: str = Depends(require_admin)):
+    from app import cascade_replacement
+
     cascade = cascade_service.get_status()
-    changes, error = {}, ""
+    offers, refund, error = [], {}, ""
     try:
-        if not cascade["pending"]:
-            changes = await cascade_service.replacement_choices()
+        if cascade["retired"]:
+            if not cascade["retired"].get("delete_sent"):
+                refund = await cascade_replacement.cleanup_info()
+        elif not cascade["pending"]:
+            offers = await cascade_replacement.replacement_form()
     except (ValueError, RuntimeError) as exc:
         error = str(exc)
     return templates.TemplateResponse(request, "cascade_rotate.html", {
-        "options": changes, "cascade": cascade, "error": error,
+        "offers": offers, "cascade": cascade, "refund": refund, "error": error,
+        "notice": request.query_params.get("cascade_notice"),
     })
 
 
 @app.post("/admin/cascade/rotate")
 async def admin_cascade_rotate(
-    new_ip: str = Form(...), confirm: bool = Form(False), _: str = Depends(require_admin),
+    offer: str = Form(...), confirm: bool = Form(False), _: str = Depends(require_admin),
 ) -> RedirectResponse:
+    from app.cascade_replacement import start_replacement
+
     if not confirm:
-        return _cascade_redirect("/admin", "Подтвердите смену IP российского узла")
+        return _cascade_redirect("/admin/cascade/rotate", "Подтвердите покупку нового VPS")
     try:
-        result = await cascade_service.request_ip_change(new_ip)
+        tariff, period = map(int, offer.split(":"))
+        await start_replacement(tariff, period)
     except (ValueError, RuntimeError) as exc:
-        return _cascade_redirect("/admin", str(exc))
-    message = ("OneDash ожидает оплату. Проверьте заказ в кабинете."
-               if result == "payment_required" else
-               "OneDash принял запрос. Панель проверит новый адрес и восстановит туннель автоматически.")
-    return _cascade_redirect("/admin", message)
+        return _cascade_redirect("/admin/cascade/rotate", str(exc))
+    return _cascade_redirect("/admin/cascade/rotate", "Заказ оформлен. Панель проверит новый VPS и переключит каскад.")
 
 
 @app.post("/admin/cascade/rotate/check")
 async def admin_check_cascade_rotation(_: str = Depends(require_admin)) -> RedirectResponse:
+    from app.cascade_replacement import reconcile_replacement
     from app.cascade_rotation import reconcile
 
-    message = await reconcile()
-    return _cascade_redirect("/admin", message or "Нет ожидающей смены IP каскада")
+    pending = cascade_service.get_status()["pending"]
+    message = await (reconcile_replacement() if pending.get("kind") == "replacement" else reconcile())
+    return _cascade_redirect("/admin/cascade/rotate", message or "Нет ожидающей замены каскада")
+
+
+@app.post("/admin/cascade/rotate/cleanup")
+async def admin_cleanup_cascade(
+    old_id: int = Form(...), confirm: bool = Form(False), _: str = Depends(require_admin),
+) -> RedirectResponse:
+    from app.cascade_replacement import cleanup_retired
+
+    try:
+        message = await cleanup_retired(old_id, confirm=confirm)
+    except (ValueError, RuntimeError) as exc:
+        message = str(exc)
+    return _cascade_redirect("/admin/cascade/rotate", message)
 
 
 @app.get("/admin/ip/confirm", response_class=HTMLResponse)

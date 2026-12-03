@@ -18,7 +18,7 @@ from app.cascade_routing import (
 
 
 def render_cascade_node_install(
-    link: CascadeLink, *, russian_networks: Iterable[IPv4Network] | None = None,
+    link: CascadeLink, *, russian_networks: Iterable[IPv4Network] | None = None, eu_slot: int = 0,
 ) -> str:
     """Render a root installer. Passing Russian networks selects the RU node."""
     ru_node = russian_networks is not None
@@ -60,7 +60,7 @@ AUTOVPN_NETWORKD
   install -m 0644 "$stage/networkd.conf" /etc/systemd/networkd.conf.d/80-autovpn-cascade.conf
 fi
 """
-    return f"""#!/usr/bin/env bash
+    script = f"""#!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
 
@@ -118,3 +118,9 @@ else
 fi
 systemctl restart autovpn-cascade-routing.service
 """
+    if not ru_node and eu_slot == 1:
+        script = script.replace(INTERFACE, "autovpn-eu-b")
+        script = script.replace("autovpn-cascade-routing", "autovpn-cascade-routing-b")
+        script = script.replace("/etc/autovpn/cascade.nft", "/etc/autovpn/cascade-b.nft")
+        script = script.replace("ip autovpn_cascade", "ip autovpn_cascade_b")
+    return script

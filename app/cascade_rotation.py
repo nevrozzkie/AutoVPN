@@ -8,7 +8,7 @@ import paramiko
 
 from app import cascade
 from app.cascade_install import render_cascade_node_install
-from app.cascade_sync import load_link
+from app.cascade_sync import active_slot, load_link
 from app.db import get_db
 from app.eu_install import _known_hosts_path, resolve_eu_host, run_remote_command
 from app.ssh_credentials import SshCredentials, use_ssh_credentials
@@ -70,7 +70,7 @@ async def reconcile() -> str:
             step = "привязка WireGuard на европейском VPS"
             link = load_link(config.current_ip, pending["ip"])
             code, _ = await run_remote_command(
-                resolve_eu_host(), "bash -s", stdin_data=render_cascade_node_install(link), timeout=55,
+                resolve_eu_host(), "bash -s", stdin_data=render_cascade_node_install(link, eu_slot=active_slot()), timeout=55,
             )
             if code:
                 raise RuntimeError("WireGuard не применился")

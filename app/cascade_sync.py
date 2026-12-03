@@ -9,17 +9,26 @@ from app import cascade
 from app.cascade_install import render_cascade_node_install
 from app.cascade_link import CascadeLink
 from app.config import settings
+from app.db import get_setting
 from app.eu_install import run_remote_command
 from app.remote_apply import render_transactional_install_script
 from app.ssh_credentials import use_ssh_credentials
 from app.vpn_config import capture_vpn_config
 
 
-def load_link(eu_address: str, ru_address: str) -> CascadeLink:
-    key_file = Path(settings.database_path).parent / "cascade" / "link-keys.json"
+def active_slot() -> int:
+    return int(get_setting("cascade.eu_slot", "0"))
+
+
+def link_key_file(slot: int) -> Path:
+    return Path(settings.database_path).parent / "cascade" / ("link-keys-b.json" if slot else "link-keys.json")
+
+
+def load_link(eu_address: str, ru_address: str, *, slot: int | None = None) -> CascadeLink:
+    slot = active_slot() if slot is None else slot
     return CascadeLink(
-        IPv4Network("10.204.42.0/30"), IPv4Address(eu_address), 51891,
-        *json.loads(key_file.read_text()), ru_endpoint=IPv4Address(ru_address), ru_listen_port=51890,
+        IPv4Network(f"10.204.42.{slot * 4}/30"), IPv4Address(eu_address), 51891 + slot,
+        *json.loads(link_key_file(slot).read_text()), ru_endpoint=IPv4Address(ru_address), ru_listen_port=51890,
     )
 
 
@@ -39,7 +48,7 @@ async def sync_after_eu_change(previous: dict, revision: int) -> str:
 
         step = "настройка туннеля на европейском VPS"
         code, _ = await run_remote_command(
-            config.current_ip, "bash -s", stdin_data=render_cascade_node_install(link), timeout=230,
+            config.current_ip, "bash -s", stdin_data=render_cascade_node_install(link, eu_slot=active_slot()), timeout=230,
         )
         if code:
             raise RuntimeError("EU tunnel installation failed")

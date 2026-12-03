@@ -87,6 +87,18 @@ class OneDashClient:
     async def credentials(self, vps_id: int) -> dict[str, Any]:
         return self._object(await self._request("POST", f"vps/{vps_id}/credentials", body={}))
 
+    async def servers(self) -> list[dict[str, Any]]:
+        items = self._object(await self._request("GET", "vps")).get("items")
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise RuntimeError("OneDash returned an invalid VPS list")
+        return items
+
+    async def delete_info(self, vps_id: int) -> dict[str, Any]:
+        return self._object(await self._request("GET", f"vps/{vps_id}/delete-info"))
+
+    async def delete(self, vps_id: int) -> None:
+        await self._request("POST", f"vps/{vps_id}/delete", body={"confirm": True})
+
     async def replacement_ips(self, vps_id: int) -> dict[str, Any]:
         return self._object(await self._request("GET", f"vps/{vps_id}/ips"))
 
