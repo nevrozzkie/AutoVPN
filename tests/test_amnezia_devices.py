@@ -59,7 +59,11 @@ def test_add_export_revoke_preserves_first_identity_and_other_protocols(device_u
         assert user['amnezia_private_key'] not in second.text
         assert other['amnezia_private_key'] not in second.text
         assert http.get(f"/amnezia/{other['token']}?device={device_id}").status_code==404
-        assert http.get(f"/amnezia-key/{user['token']}?device={device_id}").text.startswith('vpn://')
+        key_path = f"/amnezia-key/{user['token']}?device={device_id}"
+        device_key = http.get(key_path).text
+        assert device_key.startswith('vpn://')
+        assert http.get(key_path + "&download=1").text == device_key
+        assert http.get(f"/amnezia-key/{other['token']}?device={device_id}&download=1").status_code == 404
         assert http.get(f"/client/{user['token']}/amnezia.qr?device={device_id}").status_code==200
         config=capture_vpn_config()
         assert config.clients==original.clients

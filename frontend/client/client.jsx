@@ -132,6 +132,30 @@ function Status({ data, base, submit, busy }) {
   </section>;
 }
 
+function ImportDialog({ label, title, children }) {
+  const titleId = useId();
+  const dialog = useRef(null);
+  return <>
+    <button type="button" className="connection-primary" aria-haspopup="dialog" onClick={() => dialog.current.showModal()}>{label}</button>
+    <dialog ref={dialog} aria-labelledby={titleId}>
+      <h2 id={titleId}>{title}</h2>
+      {children}
+      <form method="dialog" className="downloads"><button className="secondary">Закрыть</button></form>
+    </dialog>
+  </>;
+}
+
+function ManualImport({ value, label, copyLabel, children }) {
+  return <details className="technical-details">
+    <summary>Добавить вручную</summary>
+    <div>
+      <p className="muted">{children}</p>
+      <CopyButton value={value} label={copyLabel}/>
+      <textarea className="import-value" readOnly aria-label={label} value={value} onFocus={(event) => event.target.select()}/>
+    </div>
+  </details>;
+}
+
 function Connections({ data }) {
   const [tab, setTab] = useState("subscription");
   const tabs = [{ id: "subscription", title: "Подписка" }, { id: "keys", title: "Ключи вручную" }];
@@ -149,7 +173,17 @@ function Connections({ data }) {
         }}>{title}</button>)}
     </div>
     <div id="connection-subscription" role="tabpanel" aria-labelledby="tab-subscription" hidden={tab !== "subscription"}>
-      <a className="button connection-primary" href={data.neko_import_url} rel="noreferrer">Открыть в клиенте <span aria-hidden="true">↗</span></a>
+      <ImportDialog label="Открыть в клиенте" title="Добавить подписку">
+        <a className="button" href={data.hiddify_import_url} rel="noreferrer">Открыть в Hiddify ↗</a>
+        <p className="muted device-hint">iPhone, iPad, Android, Windows, macOS и Linux</p>
+        <div className="downloads">
+          <a className="button secondary" href={data.neko_import_url} rel="noreferrer">NekoBox · Android ↗</a>
+          <a className="button secondary" href="https://hiddify.com/app/How-to-install-Hiddify-app/" rel="noreferrer" target="_blank">Установить Hiddify</a>
+        </div>
+        <ManualImport label="Ссылка на подписку" value={data.subscription_url} copyLabel="Копировать ссылку">
+          Если приложение не открылось, скопируйте ссылку и добавьте её как подписку в клиенте.
+        </ManualImport>
+      </ImportDialog>
       <KeyControls label="Подписка" value={data.subscription_url} qr={`/client/${data.access_token}/subscription.qr`} revision={data.vpn_revision}/>
       {[["Clash / Mihomo", "Скачать YAML", data.clash_url], ["sing-box", "Скачать JSON", data.sing_box_subscription_url]].map(([name, text, url]) =>
         <details key={name} className="technical-details"><summary>{name}</summary><div className="downloads">
@@ -203,7 +237,16 @@ function Amnezia({ data, base, submit, navigate, busy, error }) {
     {!data.device_management_available && <p className="muted device-hint">Управление устройствами временно недоступно, пока применяется конфигурация VPN.</p>}
     {data.amnezia_devices.some(device => device.failed) && <p className="warn">Изменение устройства не подтверждено. Обратитесь к администратору.</p>}
     {selected.ready ? <>
-      <a className="button connection-primary" href={data.amnezia_vpn_key} rel="noreferrer">Открыть в AmneziaVPN <span aria-hidden="true">↗</span></a>
+      <ImportDialog label="Открыть в AmneziaVPN" title="Добавить ключ AmneziaVPN">
+        <a className="button" href={data.amnezia_vpn_download_url}>Скачать файл .vpn</a>
+        <p className="muted device-hint">В AmneziaVPN нажмите «+», выберите файл настроек подключения и откройте скачанный файл.</p>
+        <div className="downloads">
+          <a className="button secondary" href={data.amnezia_vpn_key} rel="noreferrer">Открыть напрямую · Android ↗</a>
+        </div>
+        <ManualImport label="Ключ AmneziaVPN" value={data.amnezia_vpn_key} copyLabel="Копировать ключ">
+          Скопируйте ключ, откройте AmneziaVPN и нажмите «+» → «Вставить».
+        </ManualImport>
+      </ImportDialog>
       <KeyControls label="Ключ AmneziaVPN" value={data.amnezia_vpn_key} qr={data.amnezia_qr_url} revision={data.vpn_revision}/>
       <div className="downloads">
         <a className="button secondary" href={data.amnezia_url}>Скачать .conf</a>

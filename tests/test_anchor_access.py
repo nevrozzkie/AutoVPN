@@ -36,6 +36,13 @@ def test_grant_revoke_all_exports_and_frozen_clash(anchor_users):
         assert response.status_code==200
         assert response.headers['cache-control']=='private, no-store'
         assert http.get(f"{base}/{kind}/{other['token']}").status_code==401
+    anchored_page = http.get(f"{base}/client/{user['token']}").text
+    assert f"hiddify://import/http://panel.local{base}/sub/{user['token']}" in anchored_page
+    key_path = f"{base}/amnezia-key/{user['token']}"
+    attachment = http.get(key_path + "?download=1")
+    assert attachment.text == http.get(key_path).text
+    assert attachment.headers["content-disposition"].endswith('.vpn"')
+    assert http.get(f"{base}/amnezia-key/{other['token']}?download=1").status_code == 401
     profile=yaml.safe_load(http.get(f"{base}/clash/{user['token']}").text)
     provider=next(iter(profile['proxy-providers'].values()))
     assert urlsplit(provider['url']).path==f"{base}/clash-provider/{user['token']}"

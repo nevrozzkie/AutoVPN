@@ -78,7 +78,7 @@ def test_android_download_is_real_apk_and_no_signing_material_is_public(page_cli
 
 def test_pwa_import_links_preserve_subscription_url_and_amnezia_key(page_client):
     from html.parser import HTMLParser
-    from urllib.parse import urlsplit, parse_qs
+    from urllib.parse import urlsplit, parse_qs, unquote
     from app.db import update_client_name
 
     class Links(HTMLParser):
@@ -109,8 +109,19 @@ def test_pwa_import_links_preserve_subscription_url_and_amnezia_key(page_client)
         'url': [f"http://testserver/sub/{user['token']}"],
         'name': ['AutoVPN · '+name],
     }
+    hiddify = next(url for url in parsed.hrefs if url.startswith('hiddify://import/'))
+    target, title = hiddify.removeprefix('hiddify://import/').split('#', 1)
+    assert target == f"http://testserver/sub/{user['token']}"
+    assert unquote(title) == 'AutoVPN · '+name
     amnezia = next(url for url in parsed.hrefs if url.startswith('vpn://'))
     assert amnezia == parsed.key and len(amnezia) > 100
+    file_url = next(url for url in parsed.hrefs if '/amnezia-key/' in url)
+    exported = client.get(file_url)
+    assert exported.status_code == 200 and exported.text.strip() == amnezia
+    assert exported.headers['content-disposition'].startswith('attachment;')
+    assert exported.headers['content-disposition'].endswith('.vpn"')
+    assert exported.headers['cache-control'] == 'private, no-store'
+    assert 'content-disposition' not in client.get(f"/amnezia-key/{user['token']}").headers
     assert 'Скачать APK · 0.2.0' in page.text
 
 

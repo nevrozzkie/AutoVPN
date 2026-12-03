@@ -61,8 +61,15 @@
           {% include "connection_tabs.html" %}
           <div id="connection-subscription" role="tabpanel" aria-labelledby="tab-subscription" data-connection-panel="subscription">
           <p class="muted device-hint" style="margin:0 0 16px">Автообновление — если поддерживается и настроено в клиенте.</p>
-          <a class="button connection-primary" href="{{ neko_import_url }}" rel="noreferrer">Открыть в клиенте <span aria-hidden="true">↗</span></a>
-          <p class="muted device-hint" style="margin:0 0 14px">Не открылось? Добавьте подписку вручную.</p>
+          <details class="technical-details">
+            <summary>Открыть в клиенте</summary>
+            <div class="downloads">
+              <a class="button" href="{{ hiddify_import_url }}" rel="noreferrer">Открыть в Hiddify ↗</a>
+              <a class="button secondary" href="{{ neko_import_url }}" rel="noreferrer">NekoBox · Android ↗</a>
+            </div>
+            <textarea readonly aria-label="Ссылка на подписку">{{ subscription_url }}</textarea>
+          </details>
+          <p class="muted device-hint">Не открылось? Добавьте подписку вручную.</p>
           <div class="credential-toolbar" role="group" aria-label="Подписка">
             <span class="credential-label">Подписка</span>
             <button type="button" class="secondary" data-copy-value="{{ subscription_url }}">Копировать</button>
@@ -105,8 +112,14 @@
         {% if amnezia_devices|selectattr('failed')|list %}<p class="warn">Изменение устройства не подтверждено. Обратитесь к администратору.</p>{% endif %}
         {% if selected_device.ready %}
 
-        <a class="button connection-primary" href="{{ amnezia_vpn_key }}" rel="noreferrer">Открыть в AmneziaVPN <span aria-hidden="true">↗</span></a>
-        <p class="muted device-hint" style="margin:0 0 14px">Не открылось? Импортируйте ключ вручную.</p>
+        <details class="technical-details">
+          <summary>Открыть в AmneziaVPN</summary>
+          <div class="downloads">
+            <a class="button" href="{{ amnezia_vpn_download_url }}">Скачать файл .vpn</a>
+            <a class="button secondary" href="{{ amnezia_vpn_key }}" rel="noreferrer">Открыть напрямую · Android ↗</a>
+          </div>
+          <p class="muted">В AmneziaVPN нажмите «+» и выберите скачанный файл настроек.</p>
+        </details>
         <div class="credential-toolbar" role="group" aria-label="Ключ AmneziaVPN">
           <span class="credential-label">Ключ AmneziaVPN</span>
           <button type="button" class="secondary" onclick="copyClientValue(this, document.getElementById('amnezia-key').value)">Копировать</button>

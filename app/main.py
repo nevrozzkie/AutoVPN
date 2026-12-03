@@ -2363,6 +2363,20 @@ def user_retry_credentials(token: str, background_tasks: BackgroundTasks):
     return RedirectResponse(f'/client/{token}', status_code=303)
 
 
+def _subscription_import_urls(url: str, name: str) -> dict[str, str]:
+    return {
+        "neko_import_url": "sn://subscription?" + urlencode({"url": url, "name": name}),
+        "hiddify_import_url": f"hiddify://import/{url}#{quote(name, safe='')}",
+    }
+
+
+def _amnezia_vpn_response(key: str, client: dict, revision: int, download: bool) -> PlainTextResponse:
+    headers = None
+    if download:
+        filename = config_filename("amnezia", client, revision, "vpn")
+        headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    return PlainTextResponse(key + "\n", headers=headers)
+
 
 def _client_page_response(request: Request, context: dict, *, as_json: bool) -> Response:
     # Only public page fields reach the browser's JSON, never the full DB rows.
@@ -2433,6 +2447,9 @@ async def client_page(request: Request, token: str) -> Response:
     config = cascade_service.use_client_endpoint(config, captured_client.id)
     device_config = replace(device_config, current_ip=config.current_ip)
     suffix = '' if selected_device['legacy'] else f'?device={selected_id}'
+    subscription_url = f"{base_url}/sub/{access_token}"
+    profile_name = f"AutoVPN · {client['name']}"
+    vpn_download_query = urlencode({"download": 1, **({} if selected_device["legacy"] else {"device": selected_id})})
 
     return _client_page_response(request, {
         "client": client,
@@ -2450,11 +2467,8 @@ async def client_page(request: Request, token: str) -> Response:
         "base_url": base_url,
         "vpn_revision": public_vpn_version(),
         "clash_url": f"{base_url}/clash/{access_token}",
-        "subscription_url": f"{base_url}/sub/{access_token}",
-        "neko_import_url": "sn://subscription?" + urlencode({
-            "url": f"{base_url}/sub/{access_token}",
-            "name": f"AutoVPN · {client['name']}",
-        }),
+        "subscription_url": subscription_url,
+        **_subscription_import_urls(subscription_url, profile_name),
         "connection_keys": render_connection_keys(config, captured_client.as_dict()),
         "sing_box_subscription_url": f"{base_url}/sing-box/{access_token}",
         "vless_enabled": config.vless.protocol.enabled,
@@ -2462,6 +2476,7 @@ async def client_page(request: Request, token: str) -> Response:
         "sing_box_enabled": config.vless.protocol.enabled or config.hysteria.protocol.enabled,
         "amnezia_enabled": config.amnezia.protocol.enabled,
         "amnezia_url": f"{base_url}/amnezia/{access_token}{suffix}",
+        "amnezia_vpn_download_url": f"{base_url}/amnezia-key/{access_token}?{vpn_download_query}",
         "amnezia_vpn_key": render_amnezia_vpn_key(device_config, device_client)
         if config.amnezia.protocol.enabled and selected_device["ready"]
         else "",
@@ -2521,7 +2536,10 @@ async def refresh_anchor_server_access(anchor_id: str, token: str, admin: bool =
 
 
 @app.get("/anchor/{anchor_id}/{kind}/{token}")
-def anchor_resource(request: Request, anchor_id: str, kind: str, token: str, device: int | None = None, admin: bool = Depends(authorize_anchor)):
+def anchor_resource(
+    request: Request, anchor_id: str, kind: str, token: str, device: int | None = None,
+    download: bool = False, admin: bool = Depends(authorize_anchor),
+):
     if kind not in {"client", "sub", "sing-box", "clash", "clash-provider", "amnezia", "amnezia-key", "subscription.qr", "amnezia.qr"}:
         raise HTTPException(status_code=404)
     page_token = token if kind == 'client' else client_credentials.page_token_for_access(token)
@@ -2580,7 +2598,10 @@ def anchor_resource(request: Request, anchor_id: str, kind: str, token: str, dev
             "edit_state": state,
             "can_retry_device": bool(peer_edit) and anchor_updates.can_retry_device(anchor_id, token, admin=admin),
             "vless_enabled": config.vless.protocol.enabled, "hysteria_enabled": config.hysteria.protocol.enabled,
-            "import_url": 'sn://subscription?' + urlencode({'url': f'{prefix}/sub/{access_token}', 'name': client.name}),
+            **_subscription_import_urls(f"{prefix}/sub/{access_token}", client.name),
+            "amnezia_vpn_download_url": f"{prefix}/amnezia-key/{access_token}?" + urlencode(
+                {"download": 1, **({"device": selected.id} if selected else {})}
+            ),
             "amnezia_key": render_amnezia_vpn_key(config, client) if config.amnezia.protocol.enabled else "",
         })
     if kind in {'clash', 'clash-provider'}:
@@ -2598,7 +2619,7 @@ def anchor_resource(request: Request, anchor_id: str, kind: str, token: str, dev
             "Content-Disposition": f'attachment; filename="{config_filename("anchor-amnez", client.as_dict(), config.revision, "conf")}"',
         })
     if kind == "amnezia-key":
-        return PlainTextResponse(render_amnezia_vpn_key(config, client) + "\n")
+        return _amnezia_vpn_response(render_amnezia_vpn_key(config, client), client.as_dict(), config.revision, download)
     import qrcode
     payload = f"{prefix}/sub/{access_token}" if kind == "subscription.qr" else render_amnezia_vpn_key(config, client)
     buffer = BytesIO()
@@ -2692,7 +2713,7 @@ def amnezia_config(token: str, device: int | None = None) -> PlainTextResponse:
 
 
 @app.get("/amnezia-key/{token}", response_class=PlainTextResponse)
-def amnezia_vpn_key(token: str, device: int | None = None) -> PlainTextResponse:
+def amnezia_vpn_key(token: str, device: int | None = None, download: bool = False) -> PlainTextResponse:
     config = capture_vpn_config()
     client = client_credentials.export_client(config, token)
     if not client or not client.enabled:
@@ -2706,4 +2727,4 @@ def amnezia_vpn_key(token: str, device: int | None = None) -> PlainTextResponse:
     if not config.current_ip:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     config = cascade_service.use_client_endpoint(config, client.id)
-    return PlainTextResponse(render_amnezia_vpn_key(config, client) + "\n")
+    return _amnezia_vpn_response(render_amnezia_vpn_key(config, client), client.as_dict(), public_vpn_version(), download)

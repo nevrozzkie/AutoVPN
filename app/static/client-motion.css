@@ -104,3 +104,10 @@
     transition: none;
   }
 }
+
+#client-react-root .import-value {
+  display: block;
+  width: 100%;
+  min-height: 84px;
+  margin-top: 12px;
+}
