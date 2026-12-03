@@ -119,6 +119,7 @@
   {% if cascade.status.eu == 'error' %}<p class="danger">Участок каскад → EU недоступен.{% if cascade.publishing %} Подписки с каскадом продолжают использовать российский VPS.{% endif %}</p>{% endif %}
   {% if cascade.status.at %}<p class="muted">Последняя проверка {{ cascade.status.at|msk }}</p>{% endif %}
   {% if cascade.status.detail %}<p class="muted">{{ cascade.status.detail }}</p>{% endif %}
+  {% if cascade.pending %}<p class="warning">Смена IP каскада · {{ cascade.pending.detail or "ожидаем новый адрес от OneDash" }}</p>{% endif %}
   <p>{{ 'Каскад используется по умолчанию' if cascade.publishing else 'Подписки используют европейский узел' }}</p>
   <div class="actions">
     <form method="post" action="/admin/cascade/check"><button type="submit">Проверить цепочку</button></form>

@@ -13,7 +13,7 @@ from app.cascade_link import INTERFACE
 from app.db import _bump_public_vpn_version, get_db, get_setting, now_iso, set_setting
 from app.deep_protocol_checks import run_deep_protocol_checks
 from app.eu_install import SshAuthenticationError, SshHostKeyMismatch, run_remote_command
-from app.onedash import OneDashClient
+from app.onedash import OneDashClient, OneDashRequestError
 from app.ssh_credentials import SshCredentials, use_ssh_credentials
 from app.vpn_config import CapturedVpnConfig, capture_vpn_config
 
@@ -180,8 +180,12 @@ def cascade_ssh_target() -> tuple[CascadeSettings, str]:
         return _settings(db), _read(db, _PREFIX + "ssh_password")
 
 
-async def diagnose(config: CapturedVpnConfig, *, publish: bool = False) -> dict:
-    cascade, ssh_password = cascade_ssh_target()
+async def diagnose(
+    config: CapturedVpnConfig, *, publish: bool = False, rotation: dict | None = None,
+    rotation_credentials: SshCredentials | None = None,
+) -> dict:
+    original, ssh_password = cascade_ssh_target()
+    cascade = replace(original, address=rotation["ip"]) if rotation else original
     if not cascade.enabled or not cascade.address or not config.current_ip:
         raise ValueError("Настройте российский и европейский узлы")
     result = {
@@ -189,7 +193,7 @@ async def diagnose(config: CapturedVpnConfig, *, publish: bool = False) -> dict:
         "ru_ip": cascade.address, "eu_ip": config.current_ip,
     }
     try:
-        credentials = await cascade_ssh_credentials(cascade, ssh_password)
+        credentials = rotation_credentials or await cascade_ssh_credentials(cascade, ssh_password)
     except Exception:
         result.update(detail="Нет подтверждённых SSH-реквизитов российского узла")
     else:
@@ -252,8 +256,22 @@ fi
             result.update(detail="Не удалось подключиться по SSH к российскому VPS")
     with get_db() as db:
         db.execute("BEGIN IMMEDIATE")
-        if _settings(db) != cascade or _read(db, "current_ip") != config.current_ip:
+        if _settings(db) != original or _read(db, "current_ip") != config.current_ip:
             raise ValueError("Настройки изменились во время проверки")
+        if rotation:
+            if json.loads(_read(db, _PREFIX + "rotation", "{}")) != rotation:
+                raise ValueError("Операция смены IP изменилась во время проверки")
+            if result["eu"] != "ok":
+                return result
+            revision = db.execute("SELECT desired_revision,applied_revision FROM vpn_state WHERE singleton=1").fetchone()
+            if not revision or any(revision[key] != config.revision for key in ("desired_revision", "applied_revision")):
+                raise ValueError("Сначала примените текущую VPN-конфигурацию")
+            _write(db, _PREFIX + "address", cascade.address)
+            _write(db, _PREFIX + "rotation", "{}")
+            _write(db, _PREFIX + "published", "{}")
+            old_routes = json.loads(_read(db, _PREFIX + "networks", "{}"))
+            if old_routes.get("host") == original.address:
+                _write(db, _PREFIX + "networks", json.dumps({**old_routes, "host": cascade.address}))
         _write(db, _PREFIX + "status", json.dumps(result, ensure_ascii=False))
         if publish and result["eu"] == "ok":
             revision = db.execute("SELECT desired_revision,applied_revision FROM vpn_state WHERE singleton=1").fetchone()
@@ -270,7 +288,12 @@ async def replacement_choices() -> dict:
     cascade = get_cascade_settings()
     if not cascade.enabled:
         raise ValueError("Включите каскад в Setup")
-    return await _onedash(cascade).replacement_ips(cascade.vps_id)
+    try:
+        return await _onedash(cascade).replacement_ips(cascade.vps_id)
+    except OneDashRequestError as exc:
+        if exc.http_status == 404:
+            raise ValueError(f"OneDash не нашёл VPS {cascade.vps_id}. Проверьте ID и аккаунт API-ключа в Setup.") from None
+        raise
 
 
 async def request_ip_change(address: str) -> str:
@@ -285,16 +308,43 @@ async def request_ip_change(address: str) -> str:
     ):
         raise ValueError("Эта замена IP недоступна без пересоздания VPS")
     client = _onedash(cascade)
-    if (await client.credentials(cascade.vps_id)).get("connection", {}).get("host") != cascade.address:
-        raise ValueError("Адрес VPS OneDash отличается от адреса каскада в Setup")
+    from app.cascade_sync import load_link
+    from app.cascade_rotation import pin_existing_host
+
+    config = capture_vpn_config()
+    try:
+        load_link(config.current_ip, str(target))
+    except (OSError, ValueError, TypeError):
+        raise ValueError("На панели отсутствуют действующие ключи WireGuard каскада") from None
+    data = await client.credentials(cascade.vps_id)
+    connection = data.get("connection", {})
+    if connection.get("host") != cascade.address or data.get("protocol") != "ssh":
+        raise ValueError("SSH-адрес VPS OneDash отличается от адреса каскада в Setup")
+    try:
+        pin_existing_host(cascade.address, str(target), int(connection["port"]))
+    except (OSError, ValueError):
+        raise ValueError("Сначала выполните «Проверить цепочку», чтобы подтвердить SSH-ключ российского VPS") from None
     with get_db() as db:
         db.execute("BEGIN IMMEDIATE")
         if _settings(db) != cascade or json.loads(_read(db, _PREFIX + "rotation", "{}")):
             raise ValueError("Настройки изменились или предыдущая смена IP ещё не проверена")
+        revision = db.execute("SELECT desired_revision,applied_revision FROM vpn_state WHERE singleton=1").fetchone()
+        if (_read(db, "current_ip") != config.current_ip or not revision
+                or any(revision[key] != config.revision for key in ("desired_revision", "applied_revision"))):
+            raise ValueError("Сначала примените текущую VPN-конфигурацию")
         key = uuid4().hex
         pending = {"ip": str(target), "vps_id": cascade.vps_id, "status": "sending", "key": key}
         _write(db, _PREFIX + "rotation", json.dumps(pending))
-    operation = await client.replace_dedicated_ip(cascade.vps_id, target, idempotency_key=key)
+    try:
+        operation = await client.replace_dedicated_ip(cascade.vps_id, target, idempotency_key=key)
+    except OneDashRequestError as exc:
+        if exc.http_status in {400, 401, 403, 404, 422}:
+            with get_db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                current = json.loads(_read(db, _PREFIX + "rotation", "{}"))
+                if current.get("key") == key:
+                    _write(db, _PREFIX + "rotation", "{}")
+        raise
     state = operation["status"]
     pending["status"] = state
     with get_db() as db:
@@ -338,7 +388,11 @@ async def monitor_cascade() -> None:
     while True:
         await asyncio.sleep(120)
         try:
-            if get_cascade_settings().enabled:
+            status = get_status()
+            if status["pending"]:
+                from app.cascade_rotation import reconcile
+                await reconcile()
+            elif status["config"].enabled:
                 config = capture_vpn_config()
                 if config.current_ip:
                     await diagnose(config)

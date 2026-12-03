@@ -15,6 +15,14 @@ from app.ssh_credentials import use_ssh_credentials
 from app.vpn_config import capture_vpn_config
 
 
+def load_link(eu_address: str, ru_address: str) -> CascadeLink:
+    key_file = Path(settings.database_path).parent / "cascade" / "link-keys.json"
+    return CascadeLink(
+        IPv4Network("10.204.42.0/30"), IPv4Address(eu_address), 51891,
+        *json.loads(key_file.read_text()), ru_endpoint=IPv4Address(ru_address), ru_listen_port=51890,
+    )
+
+
 async def sync_after_eu_change(previous: dict, revision: int) -> str:
     """Keep a successful EU rotation usable even if cascade recovery fails."""
     node = previous["config"]
@@ -27,12 +35,7 @@ async def sync_after_eu_change(previous: dict, revision: int) -> str:
         if config.revision != revision or cascade.get_cascade_settings() != node:
             raise ValueError("VPN or cascade settings changed")
 
-        key_file = Path(settings.database_path).parent / "cascade" / "link-keys.json"
-        keys = json.loads(key_file.read_text())
-        link = CascadeLink(
-            IPv4Network("10.204.42.0/30"), IPv4Address(config.current_ip), 51891,
-            *keys, ru_endpoint=IPv4Address(node.address), ru_listen_port=51890,
-        )
+        link = load_link(config.current_ip, node.address)
 
         step = "настройка туннеля на европейском VPS"
         code, _ = await run_remote_command(

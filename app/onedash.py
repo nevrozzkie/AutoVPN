@@ -8,6 +8,18 @@ from typing import Any
 import httpx
 
 
+class OneDashRequestError(RuntimeError):
+    def __init__(self, http_status: int, code: str, method: str, path: str) -> None:
+        self.http_status = http_status
+        messages = {
+            "ip_not_allowed": "Разрешите внешний IP панели в списке доступа API OneDash",
+            "credentials_whitelist_required": "Укажите внешний IP панели в списке доступа API OneDash",
+            "ip_whitelist_required": "Укажите внешний IP панели в списке доступа API OneDash",
+            "data_loss_confirmation_required": "OneDash требует пересоздать VPS для этого адреса",
+        }
+        super().__init__(messages.get(code, f"OneDash {method} {path} failed (HTTP {http_status})"))
+
+
 class OneDashClient:
     def __init__(self, token: str, *, timeout: float = 30) -> None:
         self.token = token.strip()
@@ -41,7 +53,8 @@ class OneDashClient:
             payload = None
         # Responses can contain SSH credentials or payment URLs.
         if not response.is_success or not isinstance(payload, dict) or payload.get("type") is not True:
-            raise RuntimeError(f"OneDash {method} {path} failed (HTTP {response.status_code})")
+            code = payload.get("err") if isinstance(payload, dict) else None
+            raise OneDashRequestError(response.status_code, code if isinstance(code, str) else "", method, path)
         return payload
 
     async def moscow_tariffs(self, processor: str) -> list[dict[str, Any]]:

@@ -121,3 +121,58 @@ def test_cascade_setup_accepts_root_password_without_exposing_it(monkeypatch):
         http.post("/admin/setup/cascade", data=form, auth=auth, follow_redirects=False)
         assert not cascade.get_status()["ssh_password_configured"]
         assert cascade.get_cascade_settings().ssh_key == "/tmp/cascade-key"
+
+
+def test_rotation_keeps_old_ip_until_new_tunnel_passes(monkeypatch):
+    from app import cascade_rotation
+
+    init_db()
+    set_setting("current_ip", "203.0.113.1")
+    cascade.save_settings(cascade.CascadeSettings(True, "203.0.113.2", 42, "/tmp/test-key"), "")
+    config = capture_vpn_config()
+    with get_db() as db:
+        db.execute("UPDATE vpn_state SET applied_revision=desired_revision WHERE singleton=1")
+    provider_host = "203.0.113.2"
+    healthy = True
+
+    class Provider:
+        async def replacement_ips(self, vps_id):
+            return {"requires_recreate": False, "choices": [{"value": "203.0.113.3", "ip": "203.0.113.3"}]}
+
+        async def credentials(self, vps_id):
+            return {"protocol": "ssh", "connection": {"host": provider_host, "port": 22}}
+
+        async def replace_dedicated_ip(self, vps_id, target, *, idempotency_key):
+            assert idempotency_key
+            return {"status": "accepted"}
+
+    async def probe(host, command, **kwargs):
+        if host == config.current_ip or command == "true":
+            return 0, ""
+        egress = "203.0.113.1" if healthy else ""
+        return 0, f"CASCADE_SSH=ok\nREVISION={config.revision}\nEGRESS={egress}\n"
+
+    monkeypatch.setattr(cascade, "_onedash", lambda _: Provider())
+    monkeypatch.setattr(cascade, "run_remote_command", probe)
+    monkeypatch.setattr(cascade_rotation, "run_remote_command", probe)
+    monkeypatch.setattr(cascade_rotation, "pin_existing_host", lambda *args: None)
+    monkeypatch.setattr(cascade_rotation, "load_link", lambda *args: None)
+    monkeypatch.setattr("app.cascade_sync.load_link", lambda *args: None)
+    monkeypatch.setattr(cascade_rotation, "render_cascade_node_install", lambda _: "install")
+
+    async def scenario():
+        await cascade.diagnose(config, publish=True)
+        assert await cascade.request_ip_change("203.0.113.3") == "accepted"
+        assert "ещё не назначил" in await cascade_rotation.reconcile()
+
+        nonlocal provider_host, healthy
+        provider_host = "203.0.113.3"
+        healthy = False
+        assert await cascade_rotation.reconcile()
+        assert cascade.use_client_endpoint(config, 1).current_ip == "203.0.113.2"
+        healthy = True
+        assert await cascade_rotation.reconcile() == "Новый IP каскада проверен и сохранён"
+        assert not cascade.get_status()["pending"]
+        assert cascade.use_client_endpoint(config, 1).current_ip == "203.0.113.3"
+
+    asyncio.run(scenario())

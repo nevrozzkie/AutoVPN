@@ -850,12 +850,14 @@ async def admin_apply_cascade_routes(
 @app.get("/admin/cascade/rotate", response_class=HTMLResponse)
 async def admin_cascade_rotate_page(request: Request, _: str = Depends(require_admin)):
     cascade = cascade_service.get_status()
+    changes, error = {}, ""
     try:
-        changes = {} if cascade["pending"] else await cascade_service.replacement_choices()
+        if not cascade["pending"]:
+            changes = await cascade_service.replacement_choices()
     except (ValueError, RuntimeError) as exc:
-        return _cascade_redirect("/admin", str(exc))
+        error = str(exc)
     return templates.TemplateResponse(request, "cascade_rotate.html", {
-        "options": changes, "cascade": cascade,
+        "options": changes, "cascade": cascade, "error": error,
     })
 
 
@@ -871,8 +873,16 @@ async def admin_cascade_rotate(
         return _cascade_redirect("/admin", str(exc))
     message = ("OneDash ожидает оплату. Проверьте заказ в кабинете."
                if result == "payment_required" else
-               "OneDash принял запрос. После назначения адреса обновите привязку туннеля и проверьте каскад.")
+               "OneDash принял запрос. Панель проверит новый адрес и восстановит туннель автоматически.")
     return _cascade_redirect("/admin", message)
+
+
+@app.post("/admin/cascade/rotate/check")
+async def admin_check_cascade_rotation(_: str = Depends(require_admin)) -> RedirectResponse:
+    from app.cascade_rotation import reconcile
+
+    message = await reconcile()
+    return _cascade_redirect("/admin", message or "Нет ожидающей смены IP каскада")
 
 
 @app.get("/admin/ip/confirm", response_class=HTMLResponse)
