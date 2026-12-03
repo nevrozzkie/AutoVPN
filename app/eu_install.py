@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -425,6 +426,8 @@ async def prepare_eu_deploy_script(
     """Prepare a private artifact payload only for a managed SSH deployment."""
     cache_dir = settings.vpn_artifact_cache_dir
     if not cache_dir:
+        if settings.vpn_apt_relay_enabled:
+            raise EuInstallError("VPN_APT_RELAY_ENABLED requires VPN_ARTIFACT_CACHE_DIR")
         return build_eu_deploy_script(config, transactional=transactional)
 
     from app.vpn_artifacts import ASSETS, bundle_install_script, read_asset, render_cached_install
@@ -456,7 +459,7 @@ if [ -x /usr/local/bin/hysteria ] && [ "$(systemctl show hysteria-server.service
             artifacts[component] = await asyncio.to_thread(read_asset, Path(cache_dir), asset)
             cached_installs[component] = render_cached_install(component, asset)
     script = render_transactional_install_script(config, cached_installs=cached_installs)
-    if artifacts:
+    if artifacts or settings.vpn_apt_relay_enabled:
         return await asyncio.to_thread(bundle_install_script, script, artifacts)
     return script
 
@@ -681,7 +684,12 @@ def _ssh_exec(
     if not password and not key_path:
         raise EuInstallError("Configure EU_SSH_PASSWORD or EU_SSH_KEY_PATH")
 
-    if password and os.name != "nt":
+    apt_relay = False
+    if settings.vpn_apt_relay_enabled and settings.vpn_artifact_cache_dir and isinstance(stdin_data, bytes):
+        from app.vpn_artifacts import SSH_ARCHIVE_INSTALL
+
+        apt_relay = command == SSH_ARCHIVE_INSTALL
+    if password and os.name != "nt" and not apt_relay:
         return _ssh_exec_system_password(
             host, command, stdin_data, command_timeout=command_timeout
         )
@@ -708,21 +716,30 @@ def _ssh_exec(
         try:
             ssh.connect(**connect_kwargs)
             connected = True
-            stdin, stdout, stderr = ssh.exec_command(
-                command, get_pty=not bool(stdin_data), timeout=command_timeout
-            )
-            if stdin_data:
-                # A PTY can truncate a queued script and does not deliver pipe EOF.
-                # Merge output so a verbose installer cannot fill stderr while
-                # we are draining stdout.
-                stdout.channel.set_combine_stderr(True)
-                stdin.write(stdin_data)
-                stdin.flush()
-            stdin.channel.shutdown_write()
-            output = stdout.read().decode("utf-8", errors="replace")
-            error_output = stderr.read().decode("utf-8", errors="replace")
-            exit_code = stdout.channel.recv_exit_status()
-            return exit_code, output + error_output
+            repository = nullcontext()
+            if apt_relay:
+                from app.apt_relay import forwarded_repository
+
+                repository = forwarded_repository(ssh, Path(settings.vpn_artifact_cache_dir) / "apt")
+            with repository as url:
+                remote_command = command
+                if url:
+                    remote_command = f"export AUTOVPN_APT_RELAY_URL={shlex.quote(url)}\n{command}"
+                stdin, stdout, stderr = ssh.exec_command(
+                    remote_command, get_pty=not bool(stdin_data), timeout=command_timeout
+                )
+                if stdin_data:
+                    # A PTY can truncate a queued script and does not deliver pipe EOF.
+                    # Merge output so a verbose installer cannot fill stderr while
+                    # we are draining stdout.
+                    stdout.channel.set_combine_stderr(True)
+                    stdin.write(stdin_data)
+                    stdin.flush()
+                stdin.channel.shutdown_write()
+                output = stdout.read().decode("utf-8", errors="replace")
+                error_output = stderr.read().decode("utf-8", errors="replace")
+                exit_code = stdout.channel.recv_exit_status()
+                return exit_code, output + error_output
         except paramiko.BadHostKeyException as exc:
             error_type = EuInstallError if connected else SshHostKeyMismatch
             message = (

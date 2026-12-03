@@ -58,7 +58,7 @@ def _matches(asset: ReleaseAsset, content: bytes) -> bool:
     return len(content) == asset.size and hashlib.sha256(content).hexdigest() == asset.sha256
 
 
-def read_asset(cache_dir: Path, asset: ReleaseAsset) -> bytes:
+def private_cache_dir(cache_dir: Path) -> Path:
     cache_dir = cache_dir.resolve()
     checkout_dir = Path(__file__).resolve().parent.parent
     if cache_dir.is_relative_to(checkout_dir):
@@ -66,6 +66,11 @@ def read_asset(cache_dir: Path, asset: ReleaseAsset) -> bytes:
     cache_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     if cache_dir.stat().st_mode & 0o077:
         raise ValueError("VPN artifact cache must be accessible only to the panel service account")
+    return cache_dir
+
+
+def read_asset(cache_dir: Path, asset: ReleaseAsset) -> bytes:
+    cache_dir = private_cache_dir(cache_dir)
     cached = cache_dir / asset.sha256
     if cached.is_file() and not cached.is_symlink() and cached.stat().st_size == asset.size:
         content = cached.read_bytes()

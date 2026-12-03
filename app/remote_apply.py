@@ -606,10 +606,37 @@ def _bootstrap_body(
 BOOTSTRAP_MARKER="$ROOT/var/lib/autovpn/bootstrap-v1"
 if {condition}; then
   export DEBIAN_FRONTEND=noninteractive
+  apt_args=()
+  apt_workspace=""
+  if [ -n "${{AUTOVPN_APT_RELAY_URL:-}}" ]; then
+    . /etc/os-release
+    case "${{ID:-}}:${{VERSION_CODENAME:-}}" in
+      ubuntu:jammy|ubuntu:noble) ;;
+      *) echo "[autovpn] bootstrap APT failure: private relay requires Ubuntu 22.04 or 24.04" >&2; exit 1 ;;
+    esac
+    case "$(dpkg --print-architecture)" in
+      amd64) archive=ubuntu; security=security ;;
+      arm64) archive=ports; security=ports ;;
+      *) echo "[autovpn] bootstrap APT failure: unsupported package architecture" >&2; exit 1 ;;
+    esac
+    apt_workspace=$(mktemp -d)
+    trap 'rm -rf -- "$apt_workspace"' EXIT
+    chmod 0755 "$apt_workspace"
+    install -d -m 0755 "$apt_workspace/lists" "$apt_workspace/archives"
+    ubuntu_key=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+    components="main restricted universe multiverse"
+    for suite in "$VERSION_CODENAME" "$VERSION_CODENAME-updates"; do
+      printf 'deb [signed-by=%s] %s/%s %s %s\\n' "$ubuntu_key" "$AUTOVPN_APT_RELAY_URL" "$archive" "$suite" "$components"
+    done >"$apt_workspace/sources.list"
+    printf 'deb [signed-by=%s] %s/%s %s-security %s\\n' "$ubuntu_key" "$AUTOVPN_APT_RELAY_URL" "$security" "$VERSION_CODENAME" "$components" >>"$apt_workspace/sources.list"
+    apt_args=(-o "Dir::Etc::sourcelist=$apt_workspace/sources.list" -o Dir::Etc::sourceparts=-
+              -o "Dir::State::lists=$apt_workspace/lists" -o "Dir::Cache::archives=$apt_workspace/archives"
+              -o Acquire::http::Proxy=DIRECT -o Acquire::Languages=none -o APT::Update::Error-Mode=any)
+  fi
   bootstrap_apt() {{
     local attempt code output detail
     for attempt in 1 2 3; do
-      if output="$(LC_ALL=C apt-get -o DPkg::Lock::Timeout=90 -o Acquire::Retries=2 "$@" 2>&1)"; then
+      if output="$(LC_ALL=C apt-get -o DPkg::Lock::Timeout=90 -o Acquire::Retries=2 ${{apt_args[@]+"${{apt_args[@]}}"}} "$@" 2>&1)"; then
         printf '%s\\n' "$output"
         return 0
       else
@@ -631,6 +658,24 @@ if {condition}; then
   }}
   install_amneziawg() {{
     if command -v awg-quick >/dev/null 2>&1; then return 0; fi
+    if [ -n "$apt_workspace" ]; then
+      local fingerprint=75C9DD72C799870E310542E24166F2C257290828
+      local detected
+      install -d -m 0700 "$apt_workspace/gnupg"
+      curl -fsS --max-time 30 "$AUTOVPN_APT_RELAY_URL/amnezia-key" -o "$apt_workspace/amnezia.asc"
+      detected="$(gpg --no-options --homedir "$apt_workspace/gnupg" --batch --with-colons --show-keys "$apt_workspace/amnezia.asc" | awk -F: '$1=="pub"{{primary=1}} $1=="fpr" && primary{{print $10; primary=0}}')"
+      if [ "$detected" != "$fingerprint" ]; then
+        echo "[autovpn] bootstrap APT failure: AmneziaWG signing key fingerprint mismatch" >&2
+        return 1
+      fi
+      chmod 0644 "$apt_workspace/amnezia.asc"
+      printf 'deb [signed-by=%s/amnezia.asc] %s/amnezia %s main\\n' "$apt_workspace" "$AUTOVPN_APT_RELAY_URL" "$VERSION_CODENAME" >>"$apt_workspace/sources.list"
+      bootstrap_apt update
+      bootstrap_apt install -y amneziawg
+      if command -v awg-quick >/dev/null 2>&1; then return 0; fi
+      echo "[autovpn] bootstrap APT failure: AmneziaWG tools are unavailable after package installation" >&2
+      return 1
+    fi
     if apt-cache show amneziawg >/dev/null 2>&1 && bootstrap_apt install -y amneziawg &&
        command -v awg-quick >/dev/null 2>&1; then
       return 0
@@ -653,12 +698,16 @@ if {condition}; then
     echo "[autovpn] bootstrap APT failure: AmneziaWG tools are unavailable after package installation" >&2
     return 1
   }}
-  remove_amnezia_apt_sources
+  if [ -z "$apt_workspace" ]; then remove_amnezia_apt_sources; fi
   bootstrap_apt update
   bootstrap_apt install -y ca-certificates coreutils curl gnupg iptables openssl software-properties-common unzip util-linux
   {xray}
   {hysteria}
   {awg}
+  if [ -n "$apt_workspace" ]; then
+    rm -rf -- "$apt_workspace"
+    trap - EXIT
+  fi
   install -d -m 0700 "$ROOT/var/lib/autovpn"
   : >"$BOOTSTRAP_MARKER"
 else

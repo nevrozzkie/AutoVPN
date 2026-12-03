@@ -739,7 +739,7 @@ async def admin_dashboard(request: Request, _: str = Depends(require_admin)) -> 
         request,
         "dashboard.html",
         {
-            "private_vpn_artifacts": bool(settings.vpn_artifact_cache_dir),
+            "private_vpn_artifacts": bool(settings.vpn_artifact_cache_dir or settings.vpn_apt_relay_enabled),
             "current_ip": current_ip,
             "target_host": target_host,
             "ssh_command": describe_ssh_command(target_host) if target_host else "",
@@ -1821,7 +1821,7 @@ def admin_install_redirect(_: str = Depends(require_admin)) -> RedirectResponse:
 
 @app.get("/admin/install/script", response_class=PlainTextResponse)
 def admin_install_script(_: str = Depends(require_admin)) -> PlainTextResponse:
-    if settings.vpn_artifact_cache_dir:
+    if settings.vpn_artifact_cache_dir or settings.vpn_apt_relay_enabled:
         raise HTTPException(status_code=409, detail="Запустите установку с панели. Пакеты передаются по SSH.")
     return PlainTextResponse(build_eu_deploy_script())
 
