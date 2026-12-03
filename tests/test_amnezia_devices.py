@@ -113,7 +113,7 @@ def test_restart_preserves_pending_peer_and_prevents_auto_resend(device_user):
     assert not next(d for d in devices.device_list(user['id']) if d['id']==device_id)['ready']
 
 
-def test_deletion_finishing_during_page_render_still_refreshes(device_user, monkeypatch):
+def test_deletion_finishing_during_page_render_still_polls(device_user, monkeypatch):
     user, _, _ = device_user
     device_id, operation = devices.prepare_device(user['id'], name='Laptop')
     asyncio.run(devices.run_device_sync(operation))
@@ -126,7 +126,8 @@ def test_deletion_finishing_during_page_render_still_refreshes(device_user, monk
     http = TestClient(main.app)
     page = http.get(f"/client/{user['token']}").text
     assert 'Laptop' not in page
-    assert 'setTimeout(() => window.location.reload(), 5000)' in page
+    assert 'location.reload' not in page
+    assert '"amnezia_device_pending": true' in page
     page = http.get(f"/client/{user['token']}").text
     assert 'Laptop' not in page
     assert 'setTimeout(() => window.location.reload(), 5000)' not in page
@@ -142,7 +143,8 @@ def test_devices_do_not_change_public_version_and_pending_deletion_hides_tab(dev
     # SSH is still pending: hide the deleted tab on the first redirected GET.
     page = TestClient(main.app).get(f"/client/{user['token']}").text
     assert 'Tablet' not in page and 'Добавить устройство</button>' in page
-    assert 'setTimeout(() => window.location.reload(), 5000)' in page
+    assert 'location.reload' not in page
+    assert '"amnezia_device_pending": true' in page
     assert public_vpn_version() == version
     asyncio.run(devices.run_device_sync(operation))
     assert public_vpn_version() == version

@@ -125,6 +125,11 @@ def test_failure_restart_and_retry_never_republish_old_keys(rotation, monkeypatc
     page = http.get(f'/client/{page_token}')
     assert 'Повторить применение отзыва' in page.text and 'private provider details' not in page.text
     assert 'amnezia-key' not in page.text
+    payload = http.get(f'/client/{page_token}', headers={"Accept": "application/json"})
+    assert payload.headers["cache-control"] == "private, no-store"
+    assert payload.json()["restricted"] is True
+    assert "subscription_url" not in payload.json() and "amnezia_vpn_key" not in payload.json()
+    assert "private provider details" not in payload.text
     from app.vpn_state import prepare_ip_change_operation, IpChangeSafetyHoldError
     with pytest.raises(IpChangeSafetyHoldError): prepare_ip_change_operation()
     from app.db import delete_client, reset_server_and_aeza_state

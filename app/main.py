@@ -2363,32 +2363,67 @@ def user_retry_credentials(token: str, background_tasks: BackgroundTasks):
     return RedirectResponse(f'/client/{token}', status_code=303)
 
 
+
+def _client_page_response(request: Request, context: dict, *, as_json: bool) -> Response:
+    # Only public page fields reach the browser's JSON, never the full DB rows.
+    data = {**context}
+    if not context.get("restricted"):
+        data["protocols"] = [
+            {key: protocol[key] for key in ("key", "name", "client_status")}
+            for protocol in context["protocols"]
+        ]
+        data["user_anchors"] = [
+            {key: anchor[key] for key in ("anchor_id", "ip")} for anchor in context["user_anchors"]
+        ]
+        ip_change = context["ip_change"]
+        operation = ip_change["operation"]
+        data["ip_change"] = {**ip_change, "operation": (
+            {
+                **{key: operation[key] for key in ("id", "status", "action_state", "purchase_state")},
+                "error_message": operation["error_message"] if operation["action_state"] == "SSH_UNREACHABLE" else "",
+            }
+            if operation else None
+        )}
+        data["cleanup_at_label"] = format_msk(ip_change["cleanup_at"])
+        for name in ("config_updated_at", "protocols_checked_at"):
+            data[f"{name}_label"] = format_recent_msk(context[name]) if context[name] else ""
+        checked_at = context["server_access"]["checked_at"]
+        data["server_checked_at_label"] = format_recent_msk(checked_at) if checked_at else ""
+    headers = {"Vary": "Accept", "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
+    if as_json:
+        return JSONResponse(data, headers=headers)
+    return templates.TemplateResponse(request, "client_page.html", {**context, "client_data": data}, headers=headers)
+
+
 @app.get("/client/{token}", response_class=HTMLResponse)
-async def client_page(request: Request, token: str) -> HTMLResponse:
+async def client_page(request: Request, token: str) -> Response:
     config = capture_vpn_config()
     captured_client = config.client_by_token(token)
     if not captured_client or not captured_client.enabled:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     if not config.current_ip:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
-    client = captured_client.as_dict()
-    credential_state = client_credentials.state(client['id'])
-    if not client_credentials.exports_available(client['id']) or not client_credentials.access_token(client['id']):
-        return templates.TemplateResponse(request, 'credential_pending.html', {
-            'client': client, 'credential_state': credential_state,
-            'credential_action': f"/client/{token}/credentials",
-            'credential_retry': f"/client/{token}/credentials/retry",
-        })
-    access_token = client_credentials.access_token(client['id'])
+    client = {"name": captured_client.name, "token": token}
+    as_json = request.headers.get("accept") == "application/json"
+    credential_state = client_credentials.state(captured_client.id)
+    access_token = client_credentials.access_token(captured_client.id)
+    if (credential_state and credential_state["status"] != "DONE") or not access_token:
+        context = {
+            "client": client, "credential_state": credential_state, "restricted": True,
+            "sing_box_enabled": config.vless.protocol.enabled or config.hysteria.protocol.enabled,
+        }
+        return _client_page_response(request, context, as_json=as_json)
     base_url = str(request.base_url).rstrip("/")
     protocols, protocols_checked_at = client_protocol_overview()
-    devices = device_list(client['id'])
+    devices = device_list(captured_client.id)
     device_vpn_state = get_vpn_state()
     device_management_available = (device_vpn_state['applied_revision'] == device_vpn_state['desired_revision'] and get_active_vps_operation() is None)
     selected_id = request.query_params.get('device','mobile')
     selected_device = next((item for item in devices if str(item['id']) == selected_id),None)
     if selected_device is None:
-        raise HTTPException(status_code=404)
+        if not as_json:
+            raise HTTPException(status_code=404)
+        selected_device, selected_id = devices[0], "mobile"
     device_config, device_client = config, captured_client
     if not selected_device['legacy'] and selected_device['ready']:
         try:
@@ -2399,44 +2434,40 @@ async def client_page(request: Request, token: str) -> HTMLResponse:
     device_config = replace(device_config, current_ip=config.current_ip)
     suffix = '' if selected_device['legacy'] else f'?device={selected_id}'
 
-    return templates.TemplateResponse(
-        request,
-        "client_page.html",
-        {
-            "client": client,
-            "access_token": access_token,
-            "credential_state": credential_state,
-            "amnezia_devices": devices, "selected_device": selected_device,
-            "user_anchors": list_anchors(token),
-            "amnezia_device_pending": any(item.get("pending_deletion") or (not item["legacy"] and not item["ready"] and not item["failed"]) for item in devices),
-            "device_management_available": device_management_available,
-            "current_ip": config.current_ip,
-            "config_updated_at": get_setting("vpn.public_updated_at", config.config_updated_at),
-            "protocols": protocols,
-            "protocols_checked_at": protocols_checked_at,
-            "server_access": get_server_access(config.current_ip, eu_ssh_port()),
-            "base_url": base_url,
-            "vpn_revision": public_vpn_version(),
-            "clash_url": f"{base_url}/clash/{access_token}",
-            "subscription_url": f"{base_url}/sub/{access_token}",
-            "neko_import_url": "sn://subscription?" + urlencode({
-                "url": f"{base_url}/sub/{access_token}",
-                "name": f"AutoVPN · {client['name']}",
-            }),
-            "connection_keys": render_connection_keys(config, captured_client.as_dict()),
-            "sing_box_subscription_url": f"{base_url}/sing-box/{access_token}",
-            "vless_enabled": config.vless.protocol.enabled,
-            "hysteria_enabled": config.hysteria.protocol.enabled,
-            "sing_box_enabled": config.vless.protocol.enabled or config.hysteria.protocol.enabled,
-            "amnezia_enabled": config.amnezia.protocol.enabled,
-            "amnezia_url": f"{base_url}/amnezia/{access_token}{suffix}",
-            "amnezia_vpn_key": render_amnezia_vpn_key(device_config, device_client)
-            if config.amnezia.protocol.enabled and selected_device["ready"]
-            else "",
-            "amnezia_qr_url": f"{base_url}/client/{access_token}/amnezia.qr{suffix}",
-            "ip_change": user_ip_change_state(client["id"]),
-        },
-    )
+    return _client_page_response(request, {
+        "client": client,
+        "access_token": access_token,
+        "credential_state": credential_state,
+        "amnezia_devices": devices, "selected_device": selected_device,
+        "user_anchors": list_anchors(token),
+        "amnezia_device_pending": any(item.get("pending_deletion") or (not item["legacy"] and not item["ready"] and not item["failed"]) for item in devices),
+        "device_management_available": device_management_available,
+        "current_ip": config.current_ip,
+        "config_updated_at": get_setting("vpn.public_updated_at", config.config_updated_at),
+        "protocols": protocols,
+        "protocols_checked_at": protocols_checked_at,
+        "server_access": get_server_access(config.current_ip, eu_ssh_port()),
+        "base_url": base_url,
+        "vpn_revision": public_vpn_version(),
+        "clash_url": f"{base_url}/clash/{access_token}",
+        "subscription_url": f"{base_url}/sub/{access_token}",
+        "neko_import_url": "sn://subscription?" + urlencode({
+            "url": f"{base_url}/sub/{access_token}",
+            "name": f"AutoVPN · {client['name']}",
+        }),
+        "connection_keys": render_connection_keys(config, captured_client.as_dict()),
+        "sing_box_subscription_url": f"{base_url}/sing-box/{access_token}",
+        "vless_enabled": config.vless.protocol.enabled,
+        "hysteria_enabled": config.hysteria.protocol.enabled,
+        "sing_box_enabled": config.vless.protocol.enabled or config.hysteria.protocol.enabled,
+        "amnezia_enabled": config.amnezia.protocol.enabled,
+        "amnezia_url": f"{base_url}/amnezia/{access_token}{suffix}",
+        "amnezia_vpn_key": render_amnezia_vpn_key(device_config, device_client)
+        if config.amnezia.protocol.enabled and selected_device["ready"]
+        else "",
+        "amnezia_qr_url": f"{base_url}/client/{access_token}/amnezia.qr{suffix}",
+        "ip_change": user_ip_change_state(captured_client.id),
+    }, as_json=as_json)
 
 
 def authorize_anchor(request: Request, anchor_id: str, token: str, credentials: HTTPBasicCredentials | None = Depends(setup_security)):
@@ -2576,14 +2607,15 @@ def anchor_resource(request: Request, anchor_id: str, kind: str, token: str, dev
 
 
 @app.post("/client/{token}/protocols/refresh")
-async def client_refresh_protocols(token: str) -> RedirectResponse:
+async def client_refresh_protocols(token: str, device: int | None = None) -> RedirectResponse:
     client = get_client_by_token(token)
     if not client or not client["enabled"]:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     current_ip = get_setting("current_ip")
     if current_ip:
         await refresh_transport_protocol_statuses(current_ip)
-    return RedirectResponse(f"/client/{token}", status_code=status.HTTP_303_SEE_OTHER)
+    suffix = f"?device={device}" if device is not None else ""
+    return RedirectResponse(f"/client/{token}{suffix}", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.get("/client/{token}/subscription.qr")

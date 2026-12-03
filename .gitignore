@@ -10,3 +10,4 @@ data/
 *.sqlite3
 *.egg-info/
 build-artifacts/
+frontend/client/node_modules/

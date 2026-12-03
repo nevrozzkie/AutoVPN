@@ -1,0 +1,195 @@
+      <div class="page-top">
+        <div>
+          <h1>{{ client.name }}</h1>
+          <span class="revision">VPN · версия {{ vpn_revision }}</span>
+        </div>
+        <button class="theme-toggle" type="button" onclick="toggleTheme()" title="Переключить тему">◐</button>
+      </div>
+
+      {% if user_anchors %}
+      <section><h2>Якорные VPN</h2><div class="downloads">
+        {% for anchor in user_anchors %}<a class="button secondary" href="/anchor/{{ anchor.anchor_id }}/client/{{ client.token }}">Якорный VPN · {{ anchor.ip }}</a>{% endfor %}
+      </div></section>
+      {% endif %}
+      <section><details><summary>Подписка и безопасность</summary>
+        {% set credential_action = '/client/' ~ client.token ~ '/credentials' %}
+        {% set credential_retry = credential_action ~ '/retry' %}
+        {% set credential_react = true %}
+        {% include 'credential_controls.html' %}
+      </details></section>
+      <section id="vpn-status">
+        <div class="section-title">
+          <h2>Статус VPN</h2>
+          <form method="post" action="/client/{{ client.token }}/protocols/refresh">
+            <button type="submit" class="status-refresh" aria-label="Обновить статус VPN" title="Обновить статус VPN">↻</button>
+          </form>
+        </div>
+        <ul class="protocol-list">
+          {% include "server_access_status.html" %}
+          {% for protocol in protocols %}
+          <li>
+            <strong>{{ 'Amnezia' if protocol.key == 'amnezia' else protocol.name }}</strong>
+            <span aria-hidden="true">—</span>
+            {% if protocol.client_status == 'OK' %}<span class="ok">ОК</span>
+            {% elif protocol.client_status == 'FAILED' %}<span class="bad">Не работает</span>
+            {% else %}<span class="muted">Не проверено</span>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        <div class="vpn-meta muted">
+          <p>Доступ к серверу: TCP-проверка порта {{ server_access.port }} с сервера панели. Проверено: {{ server_access.checked_at|recent_msk if server_access.checked_at else "ещё не выполнялась" }}.</p>
+          <p>IP: <code>{{ current_ip }}</code></p>
+          <p>Конфиг обновлён: {{ config_updated_at|recent_msk if config_updated_at else 'нет данных' }}</p>
+          <p>Если конфиг новее, чем настройки в вашем VPN-клиенте, обновите подписку или ключ.</p>
+          <p>Последняя проверка: {{ protocols_checked_at|recent_msk if protocols_checked_at else 'ещё не выполнялась' }}</p>
+        </div>
+      </section>
+
+      {% if sing_box_enabled %}
+        <section data-connection-tabs>
+          <h2>
+            {% if vless_enabled and hysteria_enabled %}
+              VLESS + Hysteria
+            {% elif vless_enabled %}
+              VLESS
+            {% elif hysteria_enabled %}
+              Hysteria
+            {% else %}
+              Подписка
+            {% endif %}
+          </h2>
+          {% include "connection_tabs.html" %}
+          <div id="connection-subscription" role="tabpanel" aria-labelledby="tab-subscription" data-connection-panel="subscription">
+          <p class="muted device-hint" style="margin:0 0 16px">Автообновление — если поддерживается и настроено в клиенте.</p>
+          <a class="button connection-primary" href="{{ neko_import_url }}" rel="noreferrer">Открыть в клиенте <span aria-hidden="true">↗</span></a>
+          <p class="muted device-hint" style="margin:0 0 14px">Не открылось? Добавьте подписку вручную.</p>
+          <div class="credential-toolbar" role="group" aria-label="Подписка">
+            <span class="credential-label">Подписка</span>
+            <button type="button" class="secondary" data-copy-value="{{ subscription_url }}">Копировать</button>
+            <button type="button" class="secondary" data-disclose="subscription-manual" data-show="Показать" data-hide="Скрыть" aria-expanded="false" aria-controls="subscription-manual">Показать</button>
+            <button type="button" class="secondary" data-toggle-qr="subscription-qr" data-qr-closed="QR-код" aria-expanded="false">QR-код</button>
+          </div>
+          <div id="subscription-manual" class="credential-panel" hidden><textarea readonly aria-label="Ссылка подписки">{{ subscription_url }}</textarea></div>
+          <div id="subscription-qr" class="qr"><img loading="lazy" src="/client/{{ access_token }}/subscription.qr" alt="QR подписки"></div>
+          <details class="technical-details">
+            <summary>Clash / Mihomo</summary>
+            <div class="downloads">
+              <a class="button secondary" href="{{ clash_url }}">Скачать YAML</a>
+              <button type="button" class="secondary" data-copy-value="{{ clash_url }}">Копировать ссылку</button>
+            </div>
+          </details>
+          <details class="technical-details">
+            <summary>sing-box <span class="muted">не тестировалось</span></summary>
+            <div class="downloads">
+              <a class="button secondary" href="{{ sing_box_subscription_url }}">Скачать JSON</a>
+              <button type="button" class="secondary" data-copy-value="{{ sing_box_subscription_url }}">Копировать ссылку</button>
+            </div>
+          </details>
+          </div>
+          {% include "connection_keys.html" %}
+        </section>
+      {% endif %}
+
+      {% if amnezia_enabled %}
+      <section id="amnezia-section">
+        <h2>AmneziaVPN</h2>
+        <nav class="device-tabs" aria-label="Устройства AmneziaVPN">
+          {% for device in amnezia_devices %}
+            {% if not device.legacy or amnezia_devices|length > 1 %}
+            <a class="device-tab {% if device.id == selected_device.id %}is-active{% endif %}" {% if device.id == selected_device.id %}aria-current="page"{% endif %} href="/client/{{ client.token }}{% if not device.legacy %}?device={{ device.id }}{% endif %}#amnezia-section">{{ device.name }}{% if device.failed %} · !{% endif %}</a>
+            {% endif %}
+          {% endfor %}
+          <button type="button" {% if amnezia_devices|length > 1 %}class="device-add"{% endif %} {% if not device_management_available %}disabled{% endif %} aria-label="Добавить устройство" onclick="document.getElementById('add-amnezia-device').showModal()">{% if amnezia_devices|length > 1 %}+{% else %}Добавить устройство{% endif %}</button>
+        </nav>
+        {% if not device_management_available %}<p class="muted device-hint">Управление устройствами временно недоступно: дождитесь завершения настройки VPN или обратитесь к администратору.</p>{% endif %}
+        {% if amnezia_devices|selectattr('failed')|list %}<p class="warn">Изменение устройства не подтверждено. Обратитесь к администратору.</p>{% endif %}
+        {% if selected_device.ready %}
+
+        <a class="button connection-primary" href="{{ amnezia_vpn_key }}" rel="noreferrer">Открыть в AmneziaVPN <span aria-hidden="true">↗</span></a>
+        <p class="muted device-hint" style="margin:0 0 14px">Не открылось? Импортируйте ключ вручную.</p>
+        <div class="credential-toolbar" role="group" aria-label="Ключ AmneziaVPN">
+          <span class="credential-label">Ключ AmneziaVPN</span>
+          <button type="button" class="secondary" onclick="copyClientValue(this, document.getElementById('amnezia-key').value)">Копировать</button>
+          <button type="button" class="secondary" data-disclose="amnezia-manual" data-show="Показать" data-hide="Скрыть" aria-expanded="false" aria-controls="amnezia-manual">Показать</button>
+          <button type="button" class="secondary" data-toggle-qr="amnezia-qr" data-qr-closed="QR-код" aria-expanded="false">QR-код</button>
+        </div>
+        <div id="amnezia-manual" class="credential-panel" hidden><textarea id="amnezia-key" aria-label="Ключ AmneziaVPN" readonly>{{ amnezia_vpn_key }}</textarea></div>
+        <div id="amnezia-qr" class="qr"><img loading="lazy" src="{{ amnezia_qr_url }}" alt="QR AmneziaVPN"></div>
+        <div class="downloads">
+          <a class="button secondary" href="{{ amnezia_url }}">Скачать .conf</a>
+          {% if not selected_device.legacy %}<button type="button" class="danger" {% if not device_management_available %}disabled{% endif %} onclick="document.getElementById('delete-amnezia-device').showModal()">Удалить устройство</button>{% endif %}
+        </div>
+        {% else %}
+          {% if selected_device.failed %}<p class="warn">Не удалось подтвердить изменение устройства. Нужна помощь администратора.</p>
+          {% else %}<p class="muted">{% if selected_device.deleted %}Отключаем устройство{% else %}Готовим отдельный конфиг{% endif %}… Готовность можно проверить, обновив страницу.</p>{% endif %}
+        {% endif %}
+        <p class="muted device-hint">Для одного пользователя: отдельный профиль на устройство, обновление вручную.</p>
+      </section>
+      {% endif %}
+
+      {% if ip_change.enabled or ip_change.operation %}
+      <section id="ip-change">
+        <h2>Смена IP</h2>
+        <ul class="ip-change-notes">
+          <li>Может помочь, если проблема в текущем IP.</li>
+          <li>Создаёт <strong>новый платный сервер</strong> и меняет IP для всех пользователей.</li>
+          <li>После смены обновите подписку или ключ и проверьте подключение.</li>
+          <li>После подтверждения старые серверы удаляются в ближайшее окно: 23:30, 23:55, 04:00, 07:00 или 13:50 МСК (в это время соединение через старое подключение может прерваться).</li>
+        </ul>
+        {% set operation = ip_change.operation %}
+        {% set reconciled = operation and operation.action_state == 'RECONCILED' %}
+        {% if ip_change.busy %}
+          <p>Идёт настройка VPN. Пожалуйста, подождите, затем обновите страницу.</p>
+        {% elif operation and operation.action_state == 'AWAITING_USER_REVIEW' %}
+          <p>Новый IP готов. Обновите подключение и проверьте: всё работает?</p>
+          <form method="post" action="/client/{{ client.token }}/ip-change/{{ operation.id }}/accept">
+            <button type="submit">Да, всё ок</button>
+          </form>
+          <form method="post" data-confirm-ip-change action="/client/{{ client.token }}/ip-change/{{ operation.id }}/retry">
+            <label><input type="checkbox" required> Подтверждаю создание платного сервера</label>
+            <button type="submit">Нет, сменить IP ещё раз</button>
+          </form>
+        {% elif operation and ip_change.can_retry_host_key %}
+          <p>У нового сервера изменился SSH-ключ. Можно продолжить настройку этого же сервера без повторной покупки. Перед подключением панель повторно проверит бокс у провайдера.</p>
+          <form method="post" action="/client/{{ client.token }}/ip-change/{{ operation.id }}/host-key"><button type="submit">Продолжить настройку сервера</button></form>
+        {% elif operation and operation.action_state == 'SSH_UNREACHABLE' %}
+          <p>{{ operation.error_message or "Новый сервер пока не отвечает. Текущее подключение сохранено." }}</p>
+          {% for decision, label in [('ssh-wait', 'Подождать ещё'), ('ssh-retry', 'Создать другой сервер'), ('ssh-cancel', 'Отмена')] %}
+          <form method="post" {% if decision == 'ssh-retry' %}data-confirm-ip-change{% endif %} action="/client/{{ client.token }}/ip-change/{{ operation.id }}/{{ decision }}">{% if decision == 'ssh-retry' %}<label><input type="checkbox" required> Подтверждаю создание платного сервера</label>{% endif %}<button type="submit">{{ label }}</button></form>
+          {% endfor %}
+        {% else %}
+          {% if operation and operation.action_state == 'CLEANUP_SCHEDULED' %}
+            <p>Подтверждение принято. Удаление старых серверов назначено на {{ ip_change.cleanup_at|msk }}. Обновите подключения на всех устройствах до этого времени.</p>
+          {% elif reconciled %}
+            <p>Администратор проверил последнюю попытку смены IP.</p>
+          {% elif operation and operation.status in ['FAILED', 'AMBIGUOUS', 'TIMED_OUT'] %}
+            {% if operation.status == 'FAILED' and operation.purchase_state in ['NOT_STARTED', 'REJECTED'] %}
+            <p>Смена IP не началась. Текущее подключение сохранено. Можно повторить попытку; если провайдер отклонил оплату, потребуется пополнить баланс.</p>
+            {% else %}
+            <p>Не удалось подтвердить результат настройки сервера. Текущее подключение сохранено. Чтобы не создать лишний платный сервер и не потерять рабочий VPN, нужна проверка администратора.</p>
+            {% endif %}
+          {% endif %}
+          {% if ip_change.pending_review %}
+            <p>Ожидаем, пока другой пользователь проверит новое подключение.</p>
+          {% elif ip_change.enabled and (reconciled or not (operation and operation.status in ['AMBIGUOUS','TIMED_OUT'])) %}
+            <form method="post" data-confirm-ip-change action="/client/{{ client.token }}/ip-change"><label><input type="checkbox" required> Подтверждаю создание платного сервера</label><button type="submit">Сменить IP</button></form>
+          {% endif %}
+        {% endif %}
+      </section>
+      {% endif %}
+    <dialog id="add-amnezia-device" aria-labelledby="add-device-title">
+      <h2 id="add-device-title">Новое устройство</h2>
+      <p class="muted">Для него будет создан отдельный ключ AmneziaVPN.</p>
+      <form method="post" action="/client/{{ client.token }}/amnezia-devices">
+        <label for="device-name">Название</label>
+        <input id="device-name" class="device-name-field" name="name" required maxlength="40" placeholder="Например, планшет" autocomplete="off">
+        <div class="dialog-actions"><button type="button" class="secondary" onclick="this.closest('dialog').close('cancel')">Отмена</button><button type="submit">Добавить</button></div>
+      </form>
+    </dialog>
+    {% if not selected_device.legacy %}
+    <dialog id="delete-amnezia-device" aria-labelledby="delete-device-title">
+      <h2 id="delete-device-title">Удалить {{ selected_device.name }}?</h2>
+      <p>Конфиг этого устройства будет отключён на текущем VPN-сервере. Остальные устройства продолжат работать.</p>
+      <form method="post" action="/client/{{ client.token }}/amnezia-devices/{{ selected_device.id }}/delete" class="dialog-actions"><button type="button" class="secondary" onclick="this.closest('dialog').close('cancel')">Отмена</button><button type="submit" class="danger">Удалить устройство</button></form>
+    </dialog>
+    {% endif %}
