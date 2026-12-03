@@ -2,6 +2,7 @@
 set -euo pipefail
 
 APP_NAME="autovpn"
+VPN_CACHE_DIRECTORY="autovpn/vpn-artifacts"
 APP_USER="${APP_USER:-autovpn}"
 APP_DIR="${APP_DIR:-/opt/autovpn}"
 DATA_DIR="${DATA_DIR:-/var/lib/autovpn}"
@@ -363,6 +364,8 @@ write_env_file() {
     env_line APP_HOST "$APP_HOST"
     env_line APP_PORT "$APP_PORT"
     env_line DATABASE_PATH "$DATABASE_PATH"
+    env_line VPN_ARTIFACT_CACHE_DIR "/var/cache/$VPN_CACHE_DIRECTORY"
+    env_line VPN_APT_RELAY_ENABLED "1"
     env_line ADMIN_USERNAME "$admin_username"
     echo
     env_line AEZA_API_BASE "https://my.aeza.net"
@@ -441,6 +444,8 @@ User=$APP_USER
 Group=$APP_USER
 WorkingDirectory=$APP_DIR
 EnvironmentFile=$ENV_FILE
+CacheDirectory=$VPN_CACHE_DIRECTORY
+CacheDirectoryMode=0700
 ExecStart=$APP_DIR/.venv/bin/uvicorn app.main:app --host $APP_HOST --port $APP_PORT
 Restart=always
 RestartSec=5

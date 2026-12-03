@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -124,3 +126,43 @@ def test_local_installer_excludes_legacy_data_from_in_place_upgrade() -> None:
     assert 'chmod 0600 "$DATABASE_PATH"' in script
     assert "preserve_existing_env" in script
     assert os.fspath(Path("tools/prepare_data.py")) in script
+
+
+def test_server_installer_enables_private_cache_for_new_panels(tmp_path: Path) -> None:
+    script = Path("install.sh").read_text()
+    cache_directory = re.search(r'^VPN_CACHE_DIRECTORY="([^"]+)"$', script, re.MULTILINE)[1]
+    env_file = tmp_path / "autovpn.env"
+    service_file = tmp_path / "autovpn.service"
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    shell = (
+        "set -euo pipefail\n"
+        + script[script.index("sanitize_env_value()") : script.index("cleanup_existing_install()")]
+        + script[script.index("preserve_existing_env()") : script.index("install_python_app()")]
+        + script[script.index("write_systemd()") : script.index("bootstrap_admin()")]
+        + "\nsystemctl() { :; }\nwrite_env_file\nwrite_systemd\n"
+    )
+    env = {
+        "PATH": os.environ["PATH"],
+        "APP_NAME": "autovpn",
+        "APP_USER": "autovpn",
+        "APP_DIR": str(tmp_path / "app"),
+        "APP_HOST": "127.0.0.1",
+        "APP_PORT": "8000",
+        "ENV_FILE": str(env_file),
+        "SERVICE_FILE": str(service_file),
+        "BACKUP_DIR": str(backup_dir),
+        "DATABASE_PATH": str(tmp_path / "autovpn.sqlite3"),
+        "VPN_CACHE_DIRECTORY": cache_directory,
+    }
+
+    subprocess.run(["bash"], input=shell, text=True, env=env, check=True, capture_output=True)
+    assert "VPN_ARTIFACT_CACHE_DIR=/var/cache/autovpn/vpn-artifacts" in env_file.read_text().splitlines()
+    assert "VPN_APT_RELAY_ENABLED=1" in env_file.read_text().splitlines()
+    assert "CacheDirectory=autovpn/vpn-artifacts" in service_file.read_text().splitlines()
+    assert "CacheDirectoryMode=0700" in service_file.read_text().splitlines()
+    assert _mode(env_file) == 0o600
+
+    env_file.write_text("VPN_ARTIFACT_CACHE_DIR=\nVPN_APT_RELAY_ENABLED=0\n")
+    subprocess.run(["bash"], input=shell, text=True, env=env, check=True, capture_output=True)
+    assert env_file.read_text().splitlines()[:2] == ["VPN_ARTIFACT_CACHE_DIR=", "VPN_APT_RELAY_ENABLED=0"]
