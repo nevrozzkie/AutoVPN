@@ -785,12 +785,14 @@ def _cascade_redirect(path: str, message: str) -> RedirectResponse:
 @app.post("/admin/setup/cascade")
 def admin_cascade_setup(
     enabled: bool = Form(False), address: str = Form(""), vps_id: str = Form(""),
-    token: str = Form(""), ssh_key: str = Form(""), _: str = Depends(require_admin),
+    token: str = Form(""), ssh_key: str = Form(""),
+    ssh_password: str = Form(""), clear_password: bool = Form(False),
+    _: str = Depends(require_admin),
 ) -> RedirectResponse:
     try:
         cascade_service.save_settings(
             cascade_service.CascadeSettings(enabled, address.strip(), int(vps_id or 0), ssh_key.strip()),
-            token.strip(),
+            token.strip(), ssh_password=ssh_password, clear_password=clear_password,
         )
     except ValueError as exc:
         return _cascade_redirect("/admin/setup", str(exc))

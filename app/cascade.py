@@ -68,24 +68,36 @@ def get_status() -> dict:
             "status": status,
             "publishing": bool(revision and _matches(published, config, current, revision["desired_revision"])),
             "api_configured": bool(_read(db, _PREFIX + "token")),
+            "ssh_password_configured": bool(_read(db, _PREFIX + "ssh_password")),
             "pending": json.loads(_read(db, _PREFIX + "rotation", "{}")),
         }
 
 
-def save_settings(config: CascadeSettings, token: str) -> None:
+def save_settings(
+    config: CascadeSettings, token: str, *, ssh_password: str = "", clear_password: bool = False,
+) -> None:
     if config.address:
         IPv4Address(config.address)
     if config.enabled and not config.address:
         raise ValueError("Укажите IPv4 российского узла")
     if config.vps_id < 0:
         raise ValueError("Неверный ID VPS OneDash")
-    if any(len(value) > 1024 or any(ord(char) < 32 for char in value) for value in (token, config.ssh_key)):
+    if ssh_password and clear_password:
+        raise ValueError("Введите новый SSH-пароль или выберите очистку сохранённого пароля")
+    if any(len(value) > 1024 or any(ord(char) < 32 for char in value)
+           for value in (token, config.ssh_key, ssh_password)):
         raise ValueError("Некорректные реквизиты каскада")
+    if ssh_password:
+        config = replace(config, ssh_key="")
     with get_db() as db:
         db.execute("BEGIN IMMEDIATE")
         if config.address and config.address == _read(db, "current_ip"):
             raise ValueError("Российский и европейский узлы должны иметь разные IP")
         existing = _settings(db)
+        if ssh_password:
+            _write(db, _PREFIX + "ssh_password", ssh_password)
+        elif clear_password or config.ssh_key or config.address != existing.address:
+            _write(db, _PREFIX + "ssh_password", "")
         if config != existing:
             for name in ("address", "vps_id", "ssh_key"):
                 _write(db, _PREFIX + name, str(getattr(config, name)))
@@ -142,7 +154,10 @@ def _onedash(config: CascadeSettings) -> OneDashClient:
 
 
 async def diagnose(config: CapturedVpnConfig, *, publish: bool = False) -> dict:
-    cascade = get_cascade_settings()
+    with get_db() as db:
+        db.execute("BEGIN")
+        cascade = _settings(db)
+        ssh_password = _read(db, _PREFIX + "ssh_password")
     if not cascade.enabled or not cascade.address or not config.current_ip:
         raise ValueError("Настройте российский и европейский узлы")
     result = {
@@ -150,7 +165,9 @@ async def diagnose(config: CapturedVpnConfig, *, publish: bool = False) -> dict:
         "ru_ip": cascade.address, "eu_ip": config.current_ip,
     }
     try:
-        if cascade.ssh_key:
+        if ssh_password:
+            credentials = SshCredentials("root", 22, "", ssh_password)
+        elif cascade.ssh_key:
             credentials = SshCredentials("root", 22, cascade.ssh_key)
         else:
             data = await _onedash(cascade).credentials(cascade.vps_id)
@@ -188,10 +205,18 @@ fi
 """
         try:
             with use_ssh_credentials(credentials):
-                _, output = await run_remote_command(cascade.address, "bash -s", stdin_data=script, timeout=14)
+                code, output = await run_remote_command(cascade.address, "bash -s", stdin_data=script, timeout=14)
             lines = output.splitlines()
             if "CASCADE_SSH=ok" not in lines:
-                result.update(detail="Российский VPS не вернул результат проверки")
+                if code and "Permission denied" in output:
+                    result.update(detail="Российский VPS отклонил SSH-реквизиты")
+                elif code and (
+                    "Host key verification failed" in output
+                    or "REMOTE HOST IDENTIFICATION HAS CHANGED" in output
+                ):
+                    result.update(detail="SSH-ключ российского VPS отличается от сохранённого")
+                else:
+                    result.update(detail="Российский VPS не вернул результат проверки")
             else:
                 failed = [name for name in services if f"FAILED={name}" in lines]
                 if failed:

@@ -205,7 +205,15 @@
               </div>
               <div><label for="cascade-ssh-key">Путь к SSH-ключу на панели</label>
                 <input id="cascade-ssh-key" name="ssh_key" value="{{ cascade.config.ssh_key }}">
-                <span class="muted">Для VPS с уже настроенным SSH-ключом. Иначе используются реквизиты OneDash.</span>
+              </div>
+              <div><label for="cascade-ssh-password">SSH-пароль root</label>
+                <input id="cascade-ssh-password" name="ssh_password" type="password" autocomplete="new-password">
+                {% if cascade.ssh_password_configured %}
+                  <span class="muted">Пароль сохранён. Пустое поле сохраняет его для текущего IPv4.</span>
+                  <label class="check-label"><input type="checkbox" name="clear_password" value="true"> Удалить пароль</label>
+                {% else %}
+                  <span class="muted">Для входа root по SSH на порт 22. При пустых полях SSH используются реквизиты OneDash.</span>
+                {% endif %}
               </div>
             </div>
             <button type="submit">Сохранить каскад</button>
