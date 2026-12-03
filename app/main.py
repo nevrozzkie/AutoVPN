@@ -27,6 +27,7 @@ from app.amnezia import (
     build_amnezia_vpn_key,
     render_amnezia_client_config,
     render_amnezia_vpn_key,
+    render_hiddify_amnezia_profile,
 )
 from app.db import (
     public_vpn_version,
@@ -128,7 +129,7 @@ from app.subscriptions import (
     render_subscription,
     render_connection_keys,
 )
-from app.vpn_config import capture_vpn_config, captured_vpn_config_from_json
+from app.vpn_config import CapturedVpnConfig, VpnClient, capture_vpn_config, captured_vpn_config_from_json
 from app.vpn_state import IpChangeSafetyHoldError, prepare_install_operation
 from app.security import (
     SECURITY_HEADERS,
@@ -2363,10 +2364,20 @@ def user_retry_credentials(token: str, background_tasks: BackgroundTasks):
     return RedirectResponse(f'/client/{token}', status_code=303)
 
 
+def _hiddify_import_url(url: str, name: str) -> str:
+    return f"hiddify://import/{url}#{quote(name, safe='')}"
+
+
+def _hiddify_amnezia_import_url(export_url: str, name: str, device: int | str | None) -> str:
+    # Keep the device in the path so desktop clients preserve it during first-run import.
+    url = export_url if device is None else f"{export_url}/{device}"
+    return _hiddify_import_url(url, f"AmneziaWG · {name}")
+
+
 def _subscription_import_urls(url: str, name: str) -> dict[str, str]:
     return {
         "neko_import_url": "sn://subscription?" + urlencode({"url": url, "name": name}),
-        "hiddify_import_url": f"hiddify://import/{url}#{quote(name, safe='')}",
+        "hiddify_import_url": _hiddify_import_url(url, name),
     }
 
 
@@ -2476,6 +2487,10 @@ async def client_page(request: Request, token: str) -> Response:
         "sing_box_enabled": config.vless.protocol.enabled or config.hysteria.protocol.enabled,
         "amnezia_enabled": config.amnezia.protocol.enabled,
         "amnezia_url": f"{base_url}/amnezia/{access_token}{suffix}",
+        "amnezia_hiddify_import_url": _hiddify_amnezia_import_url(
+            f"{base_url}/amnezia/{access_token}/hiddify", device_client.name,
+            None if selected_device["legacy"] else selected_id,
+        ),
         "amnezia_vpn_download_url": f"{base_url}/amnezia-key/{access_token}?{vpn_download_query}",
         "amnezia_vpn_key": render_amnezia_vpn_key(device_config, device_client)
         if config.amnezia.protocol.enabled and selected_device["ready"]
@@ -2536,11 +2551,14 @@ async def refresh_anchor_server_access(anchor_id: str, token: str, admin: bool =
 
 
 @app.get("/anchor/{anchor_id}/{kind}/{token}")
+@app.get("/anchor/{anchor_id}/{kind}/{token}/{device}")
 def anchor_resource(
     request: Request, anchor_id: str, kind: str, token: str, device: int | None = None,
     download: bool = False, admin: bool = Depends(authorize_anchor),
 ):
-    if kind not in {"client", "sub", "sing-box", "clash", "clash-provider", "amnezia", "amnezia-key", "subscription.qr", "amnezia.qr"}:
+    if kind != "amnezia-hiddify" and "device" in request.path_params:
+        raise HTTPException(status_code=404)
+    if kind not in {"client", "sub", "sing-box", "clash", "clash-provider", "amnezia", "amnezia-key", "amnezia-hiddify", "subscription.qr", "amnezia.qr"}:
         raise HTTPException(status_code=404)
     page_token = token if kind == 'client' else client_credentials.page_token_for_access(token)
     bound = anchor_client(anchor_id, page_token or '', allow_maintenance=True)
@@ -2574,12 +2592,12 @@ def anchor_resource(
             raise HTTPException(status_code=404)
         if kind != 'client':
             raise HTTPException(status_code=409, detail='Устройство ещё не применено на сервере')
-    if selected is not None and kind in {'client', 'amnezia', 'amnezia-key', 'amnezia.qr'}:
+    if selected is not None and kind in {'client', 'amnezia', 'amnezia-key', 'amnezia-hiddify', 'amnezia.qr'}:
         client = replace(client, name=f'{client.name} {selected.name}', amnezia_private_key=selected.private_key,
                          amnezia_public_key=selected.public_key, amnezia_preshared_key=selected.preshared_key, amnezia_ipv4=selected.ipv4)
     client = replace(client, name=f"{client.name} · Якорь {anchor['ip']}")
     subscription_enabled = config.vless.protocol.enabled or config.hysteria.protocol.enabled
-    if kind in {"amnezia", "amnezia-key", "amnezia.qr"} and not config.amnezia.protocol.enabled:
+    if kind in {"amnezia", "amnezia-key", "amnezia-hiddify", "amnezia.qr"} and not config.amnezia.protocol.enabled:
         raise HTTPException(status_code=404)
     if kind in {"sub", "sing-box", "clash", "clash-provider", "subscription.qr"} and not subscription_enabled:
         raise HTTPException(status_code=404)
@@ -2603,6 +2621,9 @@ def anchor_resource(
                 {"download": 1, **({"device": selected.id} if selected else {})}
             ),
             "amnezia_key": render_amnezia_vpn_key(config, client) if config.amnezia.protocol.enabled else "",
+            "amnezia_hiddify_import_url": _hiddify_amnezia_import_url(
+                f"{prefix}/amnezia-hiddify/{access_token}", client.name, selected.id if selected else None,
+            ),
         })
     if kind in {'clash', 'clash-provider'}:
         value = clash_provider(config, client.as_dict()) if kind == 'clash-provider' else clash_profile(config, client.as_dict(), str(request.base_url).rstrip('/'))
@@ -2614,6 +2635,8 @@ def anchor_resource(
         return PlainTextResponse(render_subscription(config, client.as_dict()))
     if kind == "sing-box":
         return JSONResponse(render_sing_box_subscription(config, client.as_dict()), headers={"Content-Disposition": f'attachment; filename="{config_filename("anchor-singbox", client.as_dict(), config.revision, "json")}"'})
+    if kind == "amnezia-hiddify":
+        return JSONResponse(render_hiddify_amnezia_profile(config, client))
     if kind == "amnezia":
         return PlainTextResponse(render_amnezia_client_config(config, client), headers={
             "Content-Disposition": f'attachment; filename="{config_filename("anchor-amnez", client.as_dict(), config.revision, "conf")}"',
@@ -2689,21 +2712,35 @@ def current_eu_ip(token: str) -> PlainTextResponse:
     return PlainTextResponse(f"{config.current_ip}\n")
 
 
-@app.get("/amnezia/{token}", response_class=PlainTextResponse)
-def amnezia_config(token: str, device: int | None = None) -> PlainTextResponse:
+def _amnezia_export(token: str, device: int | None) -> tuple[CapturedVpnConfig, VpnClient]:
     config = capture_vpn_config()
     client = client_credentials.export_client(config, token)
     if not client or not client.enabled:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     try:
-        config,client = config_for_device(config,client,device)
+        config, client = config_for_device(config, client, device)
     except LookupError:
         raise HTTPException(status_code=404) from None
     except ValueError as exc:
-        raise HTTPException(status_code=409,detail=str(exc)) from None
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     if not config.current_ip:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     config = cascade_service.use_client_endpoint(config, client.id)
+    return config, client
+
+
+@app.get("/amnezia/{token}/hiddify")
+@app.get("/amnezia/{token}/hiddify/{device}")
+def amnezia_hiddify_profile(token: str, device: int | None = None) -> JSONResponse:
+    config, client = _amnezia_export(token, device)
+    if not config.amnezia.protocol.enabled:
+        raise HTTPException(status_code=404)
+    return JSONResponse(render_hiddify_amnezia_profile(config, client))
+
+
+@app.get("/amnezia/{token}", response_class=PlainTextResponse)
+def amnezia_config(token: str, device: int | None = None) -> PlainTextResponse:
+    config, client = _amnezia_export(token, device)
     return PlainTextResponse(
         render_amnezia_client_config(config, client),
         headers={
@@ -2714,17 +2751,5 @@ def amnezia_config(token: str, device: int | None = None) -> PlainTextResponse:
 
 @app.get("/amnezia-key/{token}", response_class=PlainTextResponse)
 def amnezia_vpn_key(token: str, device: int | None = None, download: bool = False) -> PlainTextResponse:
-    config = capture_vpn_config()
-    client = client_credentials.export_client(config, token)
-    if not client or not client.enabled:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
-    try:
-        config,client = config_for_device(config,client,device)
-    except LookupError:
-        raise HTTPException(status_code=404) from None
-    except ValueError as exc:
-        raise HTTPException(status_code=409,detail=str(exc)) from None
-    if not config.current_ip:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
-    config = cascade_service.use_client_endpoint(config, client.id)
+    config, client = _amnezia_export(token, device)
     return _amnezia_vpn_response(render_amnezia_vpn_key(config, client), client.as_dict(), public_vpn_version(), download)

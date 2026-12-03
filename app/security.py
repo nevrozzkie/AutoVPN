@@ -246,6 +246,8 @@ def is_public_token_path(path: str) -> bool:
         "amnezia-key",
     }:
         return True
+    if len(parts) in (3, 4) and parts[0] == "amnezia" and parts[2] == "hiddify":
+        return True
     if len(parts) < 2 or parts[0] != "client":
         return False
     if len(parts) >= 3 and parts[2] in {"amnezia-devices", "push", "credentials"}:

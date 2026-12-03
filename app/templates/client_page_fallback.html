@@ -113,9 +113,10 @@
         {% if selected_device.ready %}
 
         <details class="technical-details">
-          <summary>Открыть в AmneziaVPN</summary>
+          <summary>Открыть AmneziaWG</summary>
           <div class="downloads">
-            <a class="button" href="{{ amnezia_vpn_download_url }}">Скачать файл .vpn</a>
+            <a class="button" href="{{ amnezia_hiddify_import_url }}" rel="noreferrer">Открыть в Hiddify на компьютере ↗</a>
+            <a class="button secondary" href="{{ amnezia_vpn_download_url }}">Скачать .vpn для AmneziaVPN</a>
             <a class="button secondary" href="{{ amnezia_vpn_key }}" rel="noreferrer">Открыть напрямую · Android ↗</a>
           </div>
           <p class="muted">В AmneziaVPN нажмите «+» и выберите скачанный файл настроек.</p>

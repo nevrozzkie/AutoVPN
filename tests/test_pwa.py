@@ -122,6 +122,13 @@ def test_pwa_import_links_preserve_subscription_url_and_amnezia_key(page_client)
     assert exported.headers['content-disposition'].endswith('.vpn"')
     assert exported.headers['cache-control'] == 'private, no-store'
     assert 'content-disposition' not in client.get(f"/amnezia-key/{user['token']}").headers
+    desktop_link = next(url for url in parsed.hrefs if url.startswith('hiddify://import/') and '/amnezia/' in url)
+    target, title = desktop_link.removeprefix('hiddify://import/').split('#', 1)
+    assert unquote(title) == 'AmneziaWG · '+name
+    profile = client.get(target)
+    assert profile.status_code == 200 and profile.headers['cache-control'] == 'private, no-store'
+    assert profile.json()['endpoints'][0]['type'] == 'awg'
+
     assert 'Скачать APK · 0.2.0' in page.text
 
 

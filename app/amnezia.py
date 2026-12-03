@@ -247,6 +247,31 @@ def render_amnezia_client_config(config: "CapturedVpnConfig", client: "VpnClient
     )
 
 
+def render_hiddify_amnezia_profile(config: "CapturedVpnConfig", client: "VpnClient") -> dict:
+    awg = {
+        field: str(value) if field in {"h1", "h2", "h3", "h4"} else value
+        for field, value in config.amnezia.obfuscation.as_dict().items()
+    }
+    address = client.amnezia_ipv4 or client_amnezia_address(client.id, config.amnezia.network_prefix)
+    return {
+        "endpoints": [{
+            "type": "awg",
+            "tag": "AmneziaWG",
+            "address": [f"{address}/32"],
+            "private_key": client.amnezia_private_key,
+            "awg": awg,
+            "peers": [{
+                "address": config.current_ip,
+                "port": config.amnezia.protocol.port or settings.amnezia_port,
+                "public_key": config.amnezia.server_public_key,
+                "preshared_key": client.amnezia_preshared_key,
+                "allowed_ips": ["0.0.0.0/0", "::/0"],
+                "persistent_keepalive_interval": 25,
+            }],
+        }],
+    }
+
+
 def render_amnezia_vpn_key(config: "CapturedVpnConfig", client: "VpnClient") -> str:
     return build_amnezia_vpn_key(
         client.as_dict(),

@@ -64,6 +64,21 @@ def test_add_export_revoke_preserves_first_identity_and_other_protocols(device_u
         assert device_key.startswith('vpn://')
         assert http.get(key_path + "&download=1").text == device_key
         assert http.get(f"/amnezia-key/{other['token']}?device={device_id}&download=1").status_code == 404
+        desktop_url = f"/amnezia/{user['token']}/hiddify/{device_id}"
+        desktop = http.get(desktop_url)
+        endpoint = desktop.json()["endpoints"][0]
+        config = capture_vpn_config()
+        peer = config.amnezia_devices[0]
+        assert endpoint["type"] == "awg"
+        assert endpoint["address"] == [f"{peer.ipv4}/32"]
+        assert endpoint["private_key"] == peer.private_key
+        assert endpoint["peers"][0]["preshared_key"] == peer.preshared_key
+        assert endpoint["peers"][0]["public_key"] == config.amnezia.server_public_key
+        assert endpoint["peers"][0]["port"] == config.amnezia.protocol.port
+        assert endpoint["awg"]["h1"] == str(config.amnezia.obfuscation.h1)
+        assert endpoint["awg"]["s1"] == config.amnezia.obfuscation.s1
+        assert http.get(desktop_url.replace(user["token"], other["token"])).status_code == 404
+
         assert http.get(f"/client/{user['token']}/amnezia.qr?device={device_id}").status_code==200
         config=capture_vpn_config()
         assert config.clients==original.clients

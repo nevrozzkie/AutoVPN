@@ -237,8 +237,12 @@ function Amnezia({ data, base, submit, navigate, busy, error }) {
     {!data.device_management_available && <p className="muted device-hint">Управление устройствами временно недоступно, пока применяется конфигурация VPN.</p>}
     {data.amnezia_devices.some(device => device.failed) && <p className="warn">Изменение устройства не подтверждено. Обратитесь к администратору.</p>}
     {selected.ready ? <>
-      <ImportDialog label="Открыть в AmneziaVPN" title="Добавить ключ AmneziaVPN">
-        <a className="button" href={data.amnezia_vpn_download_url}>Скачать файл .vpn</a>
+      <ImportDialog label="Открыть AmneziaWG" title="Подключить AmneziaWG">
+        <a className="button" href={data.amnezia_hiddify_import_url} rel="noreferrer">Открыть в Hiddify на компьютере ↗</a>
+        <p className="muted device-hint">Для Windows, macOS и Linux с установленным Hiddify 5.9 или новее.</p>
+        <div className="downloads">
+          <a className="button secondary" href={data.amnezia_vpn_download_url}>Скачать .vpn для AmneziaVPN</a>
+        </div>
         <p className="muted device-hint">В AmneziaVPN нажмите «+», выберите файл настроек подключения и откройте скачанный файл.</p>
         <div className="downloads">
           <a className="button secondary" href={data.amnezia_vpn_key} rel="noreferrer">Открыть напрямую · Android ↗</a>

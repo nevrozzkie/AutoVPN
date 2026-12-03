@@ -42,6 +42,10 @@ def test_grant_revoke_all_exports_and_frozen_clash(anchor_users):
     attachment = http.get(key_path + "?download=1")
     assert attachment.text == http.get(key_path).text
     assert attachment.headers["content-disposition"].endswith('.vpn"')
+    desktop = http.get(f"{base}/amnezia-hiddify/{user['token']}")
+    assert desktop.json()["endpoints"][0]["peers"][0]["address"] == "203.0.113.10"
+    assert http.get(f"{base}/amnezia-hiddify/{other['token']}").status_code == 401
+
     assert http.get(f"{base}/amnezia-key/{other['token']}?download=1").status_code == 401
     profile=yaml.safe_load(http.get(f"{base}/clash/{user['token']}").text)
     provider=next(iter(profile['proxy-providers'].values()))
