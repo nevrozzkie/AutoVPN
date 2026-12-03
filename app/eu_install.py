@@ -719,8 +719,10 @@ def _ssh_exec(
             repository = nullcontext()
             if apt_relay:
                 from app.apt_relay import forwarded_repository
+                from app.vpn_artifacts import private_cache_dir
 
-                repository = forwarded_repository(ssh, Path(settings.vpn_artifact_cache_dir) / "apt")
+                cache = private_cache_dir(Path(settings.vpn_artifact_cache_dir))
+                repository = forwarded_repository(ssh, cache / "apt")
             with repository as url:
                 remote_command = command
                 if url:
