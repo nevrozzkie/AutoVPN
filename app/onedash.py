@@ -27,11 +27,14 @@ class OneDashClient:
         headers = {"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
-        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
-            response = await client.request(
-                method, f"https://api.rdp-onedash.ru/api/{path}",
-                params=params, json=body, headers=headers,
-            )
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
+                response = await client.request(
+                    method, f"https://api.rdp-onedash.ru/api/{path}",
+                    params=params, json=body, headers=headers,
+                )
+        except httpx.RequestError:
+            raise RuntimeError("OneDash API недоступен. Проверьте операцию в кабинете OneDash.") from None
         try:
             payload = response.json()
         except ValueError:

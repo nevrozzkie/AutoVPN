@@ -185,6 +185,33 @@
 
       {% if setup_complete %}
         <section>
+          <h2>Каскад · OneDash</h2>
+          {% if cascade_notice %}<p role="status">{{ cascade_notice }}</p>{% endif %}
+          <form method="post" action="/admin/setup/cascade">
+            <label class="check-label">
+              <input type="checkbox" name="enabled" value="true" {% if cascade.config.enabled %}checked{% endif %}>
+              Включить российский вход
+            </label>
+            <div class="grid">
+              <div><label for="cascade-address">IPv4 российского VPS</label>
+                <input id="cascade-address" name="address" value="{{ cascade.config.address }}" placeholder="203.0.113.10">
+              </div>
+              <div><label for="cascade-vps-id">ID VPS OneDash</label>
+                <input id="cascade-vps-id" name="vps_id" type="number" min="1" value="{{ cascade.config.vps_id or '' }}">
+              </div>
+              <div><label for="cascade-token">API-ключ OneDash</label>
+                <input id="cascade-token" name="token" type="password" autocomplete="new-password">
+                {% if cascade.api_configured %}<span class="muted">Ключ задан. Пустое поле сохраняет его.</span>{% endif %}
+              </div>
+              <div><label for="cascade-ssh-key">Путь к SSH-ключу на панели</label>
+                <input id="cascade-ssh-key" name="ssh_key" value="{{ cascade.config.ssh_key }}">
+                <span class="muted">Для VPS с уже настроенным SSH-ключом. Иначе используются реквизиты OneDash.</span>
+              </div>
+            </div>
+            <button type="submit">Сохранить каскад</button>
+          </form>
+        </section>
+        <section>
           <h2>Сброс сервера и Aeza</h2>
           <p class="muted">Очистит текущий IP, настройки SSH/Aeza, статусы, статистику и историю операций. Клиенты, токены и ключи останутся.</p>
           <form method="post" action="/admin/reset-server" class="actions" onsubmit="return confirm('Сбросить всё о VPN-сервере и Aeza? Клиенты останутся, но current_ip, SSH/Aeza-настройки, статусы, статистика и история операций будут очищены.')">

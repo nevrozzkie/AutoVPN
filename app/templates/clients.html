@@ -50,6 +50,16 @@
       </summary>
 
       <div class="client-grid">
+        {% if cascade_enabled %}
+        <form method="post" action="/admin/clients/{{ client.id }}/cascade">
+          <label for="cascade-route-{{ client.id }}">Маршрут подписки</label>
+          <select id="cascade-route-{{ client.id }}" name="route">
+            <option value="default" {% if client.cascade_route == 'default' %}selected{% endif %}>По умолчанию · каскад</option>
+            <option value="eu" {% if client.cascade_route == 'eu' %}selected{% endif %}>Европейский VPS</option>
+          </select>
+          <button type="submit">Сохранить маршрут</button>
+        </form>
+        {% endif %}
         <form method="post" action="/admin/clients/{{ client.id }}/rename">
           <label class="label" for="client-name-{{ client.id }}">Имя</label>
           <input id="client-name-{{ client.id }}" type="text" name="name" value="{{ client.name }}" required>

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Админка</h1>
+{% if cascade_notice %}<p role="status">{{ cascade_notice }}</p>{% endif %}
 {% set latest_ip_reconciled = latest_operation and latest_operation.action_state == 'RECONCILED' %}
 
 <section class="panel">
@@ -98,6 +99,41 @@
     <div class="actions"><a href="/admin/server">Статус и перезагрузка VPS</a></div>
   </section>
 </div>
+
+{% if cascade.config.enabled %}
+<section class="panel">
+  <h2>Статус VPN · каскад</h2>
+  <div class="actions" aria-label="Состояние участков каскада">
+    <span>Панель</span>
+    <strong class="{{ 'ok' if cascade.status.ru == 'ok' else 'danger' if cascade.status.ru == 'error' else 'muted' }}"
+            aria-label="{{ 'Вход доступен' if cascade.status.ru == 'ok' else 'Ошибка на входе' if cascade.status.ru == 'error' else 'Вход не проверен' }}">
+      {{ '━━ ✓' if cascade.status.ru == 'ok' else '━━ ×' if cascade.status.ru == 'error' else '┄┄' }}
+    </strong>
+    <span>Каскад <code>{{ cascade.config.address }}</code></span>
+    <strong class="{{ 'ok' if cascade.status.eu == 'ok' else 'danger' if cascade.status.eu == 'error' else 'muted' }}"
+            aria-label="{{ 'Выход доступен' if cascade.status.eu == 'ok' else 'Ошибка на выходе' if cascade.status.eu == 'error' else 'Выход не проверен' }}">
+      {{ '━━ ✓' if cascade.status.eu == 'ok' else '━━ ×' if cascade.status.eu == 'error' else '┄┄' }}
+    </strong>
+    <span>EU <code>{{ current_ip or '—' }}</code></span>
+  </div>
+  {% if cascade.status.detail %}<p class="muted">{{ cascade.status.detail }}</p>{% endif %}
+  <p>{{ 'Каскад используется по умолчанию' if cascade.publishing else 'Подписки используют европейский узел' }}</p>
+  <div class="actions">
+    <form method="post" action="/admin/cascade/check"><button type="submit">Проверить цепочку</button></form>
+    {% if not cascade.publishing %}
+    <form method="post" action="/admin/cascade/check">
+      <input type="hidden" name="publish" value="true">
+      <button type="submit">Проверить и включить для подписок</button>
+    </form>
+    {% endif %}
+    {% if cascade.api_configured and cascade.config.vps_id %}
+      <a class="button" href="/admin/cascade/rotate">Сменить IP каскада</a>
+    {% else %}
+      <a href="/admin/setup">Настроить OneDash для смены IP</a>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
 
 {% if protocol_status_available %}
   <div class="section-title">
@@ -205,9 +241,9 @@
     <button type="submit" {% if install_running or active_vps_operation or not target_host %}disabled{% endif %}>Установить / синхронизировать VPN</button>
   </form>
   {% if operation_running or active_vps_operation or sprintbox_ssh_decision or not aeza_ip_rotation_available or not safe_aeza_ip_rotation_enabled or not transactional_vpn_apply_enabled %}
-    <button type="button" disabled>{{ 'Создать первый бокс' if first_sprintbox_box() else 'Обновить IP' }}</button>
+    <button type="button" disabled>{{ 'Создать первый бокс' if first_sprintbox_box() else 'Сменить IP европейского VPS' if cascade.config.enabled else 'Обновить IP' }}</button>
   {% else %}
-    <a class="button" href="/admin/ip/confirm">{{ 'Создать первый бокс' if first_sprintbox_box() else 'Обновить IP' }}</a>
+    <a class="button" href="/admin/ip/confirm">{{ 'Создать первый бокс' if first_sprintbox_box() else 'Сменить IP европейского VPS' if cascade.config.enabled else 'Обновить IP' }}</a>
     <a class="button" href="/admin/ip">{{ 'Боксы SprintBOX' if vps_provider() == 'sprintbox' else 'Ручной режим IP' }}</a>
   {% endif %}
   {% if not private_vpn_artifacts %}

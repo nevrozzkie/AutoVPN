@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.amnezia_devices import device_list, config_for_device, prepare_device, run_device_sync
+from app import cascade as cascade_service
 from app.clash import clash_profile, clash_provider, config_filename, dump_yaml
 from app.config import settings
 from app.aeza import AezaClient
@@ -536,6 +537,8 @@ def admin_setup_page(
         request,
         "setup.html",
         {
+            "cascade": cascade_service.get_status(),
+            "cascade_notice": request.query_params.get("cascade_notice"),
             "admin_username": admin_username(),
             "current_ip": current_ip,
             "eu_ssh_host": ssh_host_form_value,
@@ -739,6 +742,8 @@ async def admin_dashboard(request: Request, _: str = Depends(require_admin)) -> 
         request,
         "dashboard.html",
         {
+            "cascade": cascade_service.get_status(),
+            "cascade_notice": request.query_params.get("cascade_notice"),
             "private_vpn_artifacts": bool(settings.vpn_artifact_cache_dir or settings.vpn_apt_relay_enabled),
             "current_ip": current_ip,
             "target_host": target_host,
@@ -771,6 +776,65 @@ async def admin_dashboard(request: Request, _: str = Depends(require_admin)) -> 
             "format_eur_minor_units": format_eur_minor_units,
         },
     )
+
+
+def _cascade_redirect(path: str, message: str) -> RedirectResponse:
+    return RedirectResponse(path + "?" + urlencode({"cascade_notice": message}), status_code=303)
+
+
+@app.post("/admin/setup/cascade")
+def admin_cascade_setup(
+    enabled: bool = Form(False), address: str = Form(""), vps_id: str = Form(""),
+    token: str = Form(""), ssh_key: str = Form(""), _: str = Depends(require_admin),
+) -> RedirectResponse:
+    try:
+        cascade_service.save_settings(
+            cascade_service.CascadeSettings(enabled, address.strip(), int(vps_id or 0), ssh_key.strip()),
+            token.strip(),
+        )
+    except ValueError as exc:
+        return _cascade_redirect("/admin/setup", str(exc))
+    return _cascade_redirect("/admin/setup", "Настройки каскада сохранены")
+
+
+@app.post("/admin/cascade/check")
+async def admin_cascade_check(
+    publish: bool = Form(False), _: str = Depends(require_admin),
+) -> RedirectResponse:
+    try:
+        result = await cascade_service.diagnose(capture_vpn_config(), publish=publish)
+    except ValueError as exc:
+        return _cascade_redirect("/admin", str(exc))
+    message = result["detail"] or ("Каскад проверен и подключён к подпискам" if publish else "Цепочка каскада доступна")
+    return _cascade_redirect("/admin", message)
+
+
+@app.get("/admin/cascade/rotate", response_class=HTMLResponse)
+async def admin_cascade_rotate_page(request: Request, _: str = Depends(require_admin)):
+    cascade = cascade_service.get_status()
+    try:
+        changes = {} if cascade["pending"] else await cascade_service.replacement_choices()
+    except (ValueError, RuntimeError) as exc:
+        return _cascade_redirect("/admin", str(exc))
+    return templates.TemplateResponse(request, "cascade_rotate.html", {
+        "options": changes, "cascade": cascade,
+    })
+
+
+@app.post("/admin/cascade/rotate")
+async def admin_cascade_rotate(
+    new_ip: str = Form(...), confirm: bool = Form(False), _: str = Depends(require_admin),
+) -> RedirectResponse:
+    if not confirm:
+        return _cascade_redirect("/admin", "Подтвердите смену IP российского узла")
+    try:
+        result = await cascade_service.request_ip_change(new_ip)
+    except (ValueError, RuntimeError) as exc:
+        return _cascade_redirect("/admin", str(exc))
+    message = ("OneDash ожидает оплату. Проверьте заказ в кабинете."
+               if result == "payment_required" else
+               "OneDash принял запрос. После назначения адреса обновите привязку туннеля и проверьте каскад.")
+    return _cascade_redirect("/admin", message)
 
 
 @app.get("/admin/ip/confirm", response_class=HTMLResponse)
@@ -1355,11 +1419,13 @@ def admin_clients(request: Request, _: str = Depends(require_admin)) -> HTMLResp
         client["router"] = routers_by_client_id.get(int(client["id"]))
         client["access_token"] = client_credentials.access_token(client["id"])
         client["credential_state"] = client_credentials.state(client["id"])
+        client["cascade_route"] = cascade_service.client_route(client["id"])
     return templates.TemplateResponse(
         request,
         "clients.html",
         {
             "clients": clients,
+            "cascade_enabled": cascade_service.get_cascade_settings().enabled,
             "base_url": str(request.base_url).rstrip("/"),
             "format_bytes": format_bytes,
             "hysteria_auth": hysteria_auth,
@@ -1378,6 +1444,17 @@ def admin_create_client(
 ) -> RedirectResponse:
     create_client(name.strip())
     return RedirectResponse("/admin/clients", status_code=status.HTTP_303_SEE_OTHER)
+
+
+@app.post("/admin/clients/{client_id}/cascade")
+def admin_client_cascade(client_id: int, route: str = Form(...), _: str = Depends(require_admin)):
+    try:
+        cascade_service.save_client_route(client_id, route)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return RedirectResponse("/admin/clients", status_code=303)
 
 
 @app.post('/admin/clients/{client_id}/credentials')
@@ -1925,6 +2002,7 @@ def subscription(token: str) -> PlainTextResponse:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     if not config.current_ip:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+    config = cascade_service.use_client_endpoint(config, client.id)
     return PlainTextResponse(render_subscription(config, client.as_dict()))
 
 
@@ -1936,6 +2014,7 @@ def sing_box_subscription(token: str) -> JSONResponse:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     if not config.current_ip:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+    config = cascade_service.use_client_endpoint(config, client.id)
     return JSONResponse(render_sing_box_subscription(config, client.as_dict()), headers={"Content-Disposition": f'attachment; filename="{config_filename("singbox", client.as_dict(), public_vpn_version(), "json")}"'})
 
 
@@ -2157,6 +2236,7 @@ def client_clash_config(request: Request, token: str):
         raise HTTPException(status_code=503)
     if not (config.vless.protocol.enabled or config.hysteria.protocol.enabled):
         raise HTTPException(status_code=404)
+    config = cascade_service.use_client_endpoint(config, client.id)
     provider = request.url.path.startswith('/clash-provider/')
     value = clash_provider(config, client.as_dict()) if provider else clash_profile(config, client.as_dict(), str(request.base_url).rstrip('/'))
     filename = config_filename('clash', client.as_dict(), public_vpn_version(), 'yaml')
@@ -2246,6 +2326,8 @@ async def client_page(request: Request, token: str) -> HTMLResponse:
             device_config,device_client = config_for_device(config,captured_client,int(selected_id))
         except (LookupError,ValueError):
             selected_device['ready'] = False
+    config = cascade_service.use_client_endpoint(config, captured_client.id)
+    device_config = replace(device_config, current_ip=config.current_ip)
     suffix = '' if selected_device['legacy'] else f'?device={selected_id}'
 
     return templates.TemplateResponse(
@@ -2464,6 +2546,7 @@ def client_amnezia_qr(token: str, device: int | None = None) -> Response:
         raise HTTPException(status_code=409,detail=str(exc)) from None
     if not config.current_ip:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+    config = cascade_service.use_client_endpoint(config, client.id)
     import qrcode
 
     image = qrcode.make(render_amnezia_vpn_key(config, client))
@@ -2480,6 +2563,7 @@ def current_eu_ip(token: str) -> PlainTextResponse:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     if not config.current_ip:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+    config = cascade_service.use_client_endpoint(config, client.id)
     return PlainTextResponse(f"{config.current_ip}\n")
 
 
@@ -2497,6 +2581,7 @@ def amnezia_config(token: str, device: int | None = None) -> PlainTextResponse:
         raise HTTPException(status_code=409,detail=str(exc)) from None
     if not config.current_ip:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+    config = cascade_service.use_client_endpoint(config, client.id)
     return PlainTextResponse(
         render_amnezia_client_config(config, client),
         headers={
@@ -2519,4 +2604,5 @@ def amnezia_vpn_key(token: str, device: int | None = None) -> PlainTextResponse:
         raise HTTPException(status_code=409,detail=str(exc)) from None
     if not config.current_ip:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+    config = cascade_service.use_client_endpoint(config, client.id)
     return PlainTextResponse(render_amnezia_vpn_key(config, client) + "\n")
