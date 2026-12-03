@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { animateDisclosures } from "./disclosures.js";
 
 const jsonHeaders = { Accept: "application/json" };
 const pending = (state) => ["PENDING", "RUNNING"].includes(state?.status);
@@ -390,15 +391,6 @@ function App({ initial }) {
 const bootstrap = document.getElementById("client-page-data");
 const initial = JSON.parse(bootstrap.textContent);
 bootstrap.remove();
-createRoot(document.getElementById("client-react-root")).render(<App initial={initial}/>);
-
-// Installation and notification controls stay with the static guides.
-document.querySelector("[data-client-guides]").addEventListener("toggle", (event) => {
-  const item = event.target;
-  if (!item.open) return;
-  if (item.matches(".guide-app")) {
-    document.querySelectorAll(".guide-app[open]").forEach(other => { if (other !== item) other.open = false; });
-  } else if (item.matches(".guide-stage")) {
-    item.closest(".guide-app")?.querySelectorAll(".guide-stage[open]").forEach(other => { if (other !== item) other.open = false; });
-  }
-}, true);
+const root = document.getElementById("client-react-root");
+createRoot(root).render(<App initial={initial}/>);
+animateDisclosures(root, document.querySelector("[data-client-guides]"));

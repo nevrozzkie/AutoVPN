@@ -85,3 +85,22 @@
 @keyframes client-spin {
   to { transform: rotate(360deg); }
 }
+
+:is(#client-react-root, [data-client-guides]) details[data-disclosure-motion] {
+  overflow: hidden;
+  overflow: clip;
+}
+
+[data-client-guides] :is(.guide-app, .guide-stage)[data-disclosure-motion="closing"] > summary::after {
+  transform: rotate(-90deg);
+}
+
+#client-react-root .technical-details[data-disclosure-motion="closing"] > summary::after {
+  content: '+';
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-client-guides] :is(.guide-app, .guide-stage) > summary::after {
+    transition: none;
+  }
+}
