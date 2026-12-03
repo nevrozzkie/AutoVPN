@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { createPortal } from "react-dom";
 import { animateDisclosures } from "./disclosures.js";
 
 const jsonHeaders = { Accept: "application/json" };
@@ -204,7 +205,7 @@ function Connections({ data }) {
   </section>;
 }
 
-function Amnezia({ data, base, submit, navigate, busy, error }) {
+function Amnezia({ data, base, submit, navigate, busy, error, preview = false }) {
   const add = useRef(null);
   const remove = useRef(null);
   const selected = data.selected_device;
@@ -218,12 +219,13 @@ function Amnezia({ data, base, submit, navigate, busy, error }) {
       }
     });
   };
-  return <section id="amnezia-section">
-    <h2>AmneziaVPN</h2>
+  const Container = preview ? "div" : "section";
+  return <Container id={preview ? undefined : "amnezia-section"}>
+    {!preview && <h2>AmneziaVPN</h2>}
     <nav className="device-tabs" aria-label="Устройства AmneziaVPN">
       {data.amnezia_devices.filter(device => !device.legacy || data.amnezia_devices.length > 1).map(device => {
         const selectedTab = device.id === selected.id;
-        const href = base + (device.legacy ? "" : `?device=${device.id}`) + "#amnezia-section";
+        const href = base + (preview ? "/preview" : "") + (device.legacy ? "" : `?device=${device.id}`) + "#amnezia-section";
         return <a key={device.id} className={`device-tab${selectedTab ? " is-active" : ""}`} aria-current={selectedTab ? "page" : undefined}
           href={href} onClick={(event) => {
             if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
@@ -237,7 +239,7 @@ function Amnezia({ data, base, submit, navigate, busy, error }) {
     {!data.device_management_available && <p className="muted device-hint">Управление устройствами временно недоступно, пока применяется конфигурация VPN.</p>}
     {data.amnezia_devices.some(device => device.failed) && <p className="warn">Изменение устройства не подтверждено. Обратитесь к администратору.</p>}
     {selected.ready ? <>
-      <ImportDialog label="Открыть в AmneziaVPN" title="Открыть AmneziaVPN">
+      {!preview && <ImportDialog label="Открыть в AmneziaVPN" title="Открыть AmneziaVPN">
         <p>Скопируйте ключ, откройте AmneziaVPN и нажмите «+» → «Вставить».</p>
         <div className="downloads">
           <CopyButton value={data.amnezia_vpn_key} label="Копировать ключ"/>
@@ -264,7 +266,7 @@ function Amnezia({ data, base, submit, navigate, busy, error }) {
             <a className="button secondary" href={data.amnezia_hiddify_import_url} rel="noreferrer">Открыть AmneziaWG в Hiddify ↗</a>
           </div>
         </details>
-      </ImportDialog>
+      </ImportDialog>}
       <KeyControls label="Ключ AmneziaVPN" value={data.amnezia_vpn_key} qr={data.amnezia_qr_url} revision={data.vpn_revision}/>
       <div className="downloads">
         <a className="button secondary" href={data.amnezia_url}>Скачать .conf</a>
@@ -292,13 +294,13 @@ function Amnezia({ data, base, submit, navigate, busy, error }) {
         <button className="danger" disabled={busy}>Удалить устройство</button>
       </Action>
     </dialog>
-  </section>;
+  </Container>;
 }
 
-function IpChange({ data, base, submit, busy }) {
+function IpChange({ data, base, submit, busy, embedded = false }) {
   const state = data.ip_change;
   const op = state.operation;
-  if (!state.enabled && !op) return null;
+  if (!state.enabled && !op) return embedded ? <p className="muted">Смена IP недоступна для этой подписки. Обратитесь к администратору.</p> : null;
   const action = (label, decision, confirm) => <Action key={decision || "start"} action={base + "/ip-change" + (decision ? `/${op.id}/${decision}` : "")} submit={submit} confirm={confirm}>
     <button disabled={busy}>{label}</button>
   </Action>;
@@ -331,11 +333,128 @@ function IpChange({ data, base, submit, busy }) {
     {state.pending_review ? <p>Ожидаем, пока другой пользователь проверит новое подключение.</p>
       : state.enabled && (reconciled || !unresolved) && action("Сменить IP", undefined, purchaseWarning)}
   </>;
-  return <section id="ip-change">
-    <h2>Смена IP</h2>
+  const content = <>
     <p>Создаёт новый платный сервер и меняет IP для всех. После смены обновите подписку или ключ.</p>
     {controls}
+  </>;
+  return embedded ? content : <section id="ip-change"><h2>Смена IP</h2>{content}</section>;
+}
+
+const checkLabels = { ok: "Доступно", error: "Ошибка", unknown: "Не проверено" };
+
+function ThemeToggle() {
+  return <button className="theme-toggle" type="button" aria-label="Переключить тему" title="Переключить тему" onClick={() => {
+    const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem("autovpn-theme", theme); } catch {}
+  }}>◐</button>;
+}
+
+function AppIcon({ name }) {
+  return <img className="preview-app-icon" src={`/static/client-icons/${name}.png`} width="40" height="40" alt=""/>;
+}
+
+function PreviewDisclosure({ title, icons = [], id, children }) {
+  return <details className="preview-card preview-disclosure" id={id}>
+    <summary className="preview-summary">
+      {icons.length > 0 && <span className="preview-icons">{icons.map(name => <AppIcon name={name} key={name}/>)}</span>}
+      <span>{title}</span>
+    </summary>
+    <div className="preview-disclosure-body">{children}</div>
+  </details>;
+}
+
+function PreviewStatus({ data, base, submit, busy, reportMismatch }) {
+  const { chain, selected_device: device } = data;
+  const hasCascade = Boolean(chain.cascade_ip);
+  const directReachability = data.server_access.status === "DOWN" || data.protocols.some(p => p.client_status === "FAILED") ? "error"
+    : data.protocols.some(p => p.client_status === "OK") ? "ok" : "unknown";
+  const first = hasCascade ? chain.ru : directReachability;
+  const second = chain.eu ?? "unknown";
+  const checkedAt = hasCascade ? chain.checked_at_label : data.protocols_checked_at_label;
+  return <section id="vpn-status" className="preview-card preview-status">
+    <div className="section-title">
+      <h2>Статус VPN</h2>
+      <Action action={base + "/protocols/refresh" + (device.legacy ? "" : `?device=${device.id}`)} submit={submit} compact>
+        <button className="secondary preview-refresh" disabled={busy} type="submit"><span className="client-refresh-icon" aria-hidden="true">↻</span> Обновить</button>
+      </Action>
+    </div>
+    <div className={`preview-chain${hasCascade ? "" : " preview-chain-direct"}`}>
+      <div className="preview-node"><span>Панель</span></div>
+      <div className={`preview-link is-${first}`} role="img" aria-label={`Панель → ${hasCascade ? "каскад" : "EU"}: ${checkLabels[first]}`}><span>{first === "ok" ? "✓" : first === "error" ? "×" : "·"}</span></div>
+      {hasCascade && <>
+        <div className="preview-node"><span>Каскад</span><code>{chain.cascade_ip}</code></div>
+        <div className={`preview-link is-${second}`} role="img" aria-label={`Каскад → EU: ${checkLabels[second]}`}><span>{second === "ok" ? "✓" : second === "error" ? "×" : "·"}</span></div>
+      </>}
+      <div className="preview-node"><span>EU</span><code>{chain.eu_ip}</code></div>
+    </div>
+    <p className="preview-status-meta muted">{checkedAt ? `Проверено ${checkedAt}` : "Проверка ещё не выполнялась"}
+      {first === "error" ? <span className="bad"> · {hasCascade ? "Каскад не прошёл проверку" : "Прямой EU не прошёл проверку"}</span>
+        : hasCascade && second === "error" ? <span className="bad"> · Переход на EU не прошёл проверку</span> : null}
+    </p>
+    <details className="preview-self-check">
+      <summary className="preview-summary">Проверить соединение самостоятельно</summary>
+      <div className="preview-self-body">
+        <p>Включите VPN и откройте оба сайта. Сравните показанный IPv4 с адресами ниже.</p>
+        <ul className="preview-site-checks">
+          <li><a href="https://yandex.ru/internet/" target="_blank" rel="noopener noreferrer">Яндекс Интернетометр ↗</a><code>{chain.cascade_ip || chain.eu_ip}</code></li>
+          <li><a href="https://2ip.io/" target="_blank" rel="noopener noreferrer">2ip.io ↗</a><code>{chain.eu_ip}</code></li>
+        </ul>
+        <button type="button" className="secondary" onClick={reportMismatch}>IP не совпадает</button>
+      </div>
+    </details>
   </section>;
+}
+
+function ClientPreview({ data, base, submit, busy, navigate, error }) {
+  const [mismatch, setMismatch] = useState(false);
+  const chainFailed = data.chain?.ru === "error" || data.chain?.eu === "error";
+  const directFailed = !data.chain?.cascade_ip && data.server_access?.status === "DOWN";
+  const protocolFailed = data.protocols?.some(protocol => protocol.client_status === "FAILED");
+  const ipChange = data.ip_change;
+  const operation = ipChange?.operation;
+  const waitingForUser = ["AWAITING_USER_REVIEW", "SSH_UNREACHABLE"].includes(operation?.action_state);
+  const cleanupScheduled = operation?.action_state === "CLEANUP_SCHEDULED" && Date.parse(ipChange.cleanup_at) > Date.now();
+  const operationFailed = ["FAILED", "AMBIGUOUS", "TIMED_OUT"].includes(operation?.status);
+  const showIPChange = mismatch || chainFailed || directFailed || protocolFailed || ipChange?.busy
+    || ipChange?.can_retry_host_key || waitingForUser || cleanupScheduled || operationFailed;
+  return <>
+    <div className="page-top preview-top">
+      <div><h1>{data.client.name}</h1>{!data.restricted && <span className="revision">VPN · версия {data.vpn_revision}</span>}</div>
+      <button type="button" className="secondary preview-settings-button" aria-haspopup="dialog"
+        onClick={() => document.getElementById("client-preview-settings").showModal()}><span aria-hidden="true">⚙</span> Настройки</button>
+    </div>
+    {createPortal(<div className="preview-settings-links">
+      <ThemeToggle/>
+      <a href={base}>Классический кабинет</a>
+      {!data.restricted && <details className="technical-details"><summary>Подписка и безопасность</summary>
+        <div><Credentials state={data.credential_state} base={base} submit={submit}/></div>
+      </details>}
+    </div>, document.getElementById("preview-settings-content"))}
+    {error && <p className="warn" role="alert">{error}</p>}
+    {data.restricted ? <section className="preview-card"><h2>Доступ VPN</h2><Credentials state={data.credential_state} base={base} submit={submit}/></section> : <>
+      <PreviewStatus data={data} base={base} submit={submit} busy={busy} reportMismatch={() => setMismatch(true)}/>
+      {showIPChange && <PreviewDisclosure title="Сменить IP" id="ip-change"><IpChange data={data} base={base} submit={submit} busy={busy} embedded/></PreviewDisclosure>}
+      {data.sing_box_enabled && <>
+        <PreviewDisclosure title="Clash / Mihomo" icons={["clash"]}>
+          <div className="downloads"><CopyButton value={data.clash_url} label="Копировать ссылку Clash"/>
+            <a className="button secondary" href={data.clash_url}>Скачать YAML</a></div>
+        </PreviewDisclosure>
+        <PreviewDisclosure title="NekoBox, v2rayNG и другие" icons={["nekobox", "v2rayng"]}>
+          <p className="muted">Добавьте ссылку как подписку в клиенте VLESS или Hysteria.</p>
+          <KeyControls label="Ссылка на подписку" value={data.subscription_url} qr={`/client/${data.access_token}/subscription.qr`} revision={data.vpn_revision}/>
+        </PreviewDisclosure>
+      </>}
+      {data.amnezia_enabled && <PreviewDisclosure title="AmneziaVPN" icons={["amnezia"]} id="amnezia-section">
+        <Amnezia data={data} base={base} submit={submit} navigate={navigate} busy={busy} error={error} preview/>
+        {data.selected_device.ready && <div className="downloads"><a className="button secondary" href={data.amnezia_vpn_download_url}>Скачать .vpn</a></div>}
+      </PreviewDisclosure>}
+      {data.user_anchors.length > 0 && <PreviewDisclosure title="Якорные VPN">
+        <div className="downloads">{data.user_anchors.map(anchor => <a className="button secondary" key={anchor.anchor_id}
+          href={`/anchor/${anchor.anchor_id}${base}`}>{anchor.ip}</a>)}</div>
+      </PreviewDisclosure>}
+    </>}
+  </>;
 }
 
 function App({ initial }) {
@@ -345,6 +464,7 @@ function App({ initial }) {
   const [denied, setDenied] = useState(false);
   const request = useRef(null);
   const base = clientPath(data);
+  const preview = Boolean(initial.preview);
   const watching = !denied && (pending(data.credential_state) || data.amnezia_device_pending || data.ip_change?.busy);
 
   useLayoutEffect(() => {
@@ -363,7 +483,7 @@ function App({ initial }) {
       const response = await fetch(url, {
         method: fields ? "POST" : "GET",
         body: fields,
-        headers: jsonHeaders,
+        headers: preview ? { ...jsonHeaders, "X-AutoVPN-View": "preview" } : jsonHeaders,
         cache: "no-store",
         signal: controller.signal,
       });
@@ -377,6 +497,7 @@ function App({ initial }) {
       if (request.current !== current) return false;
 
       const target = new URL(response.url);
+      if (preview && target.pathname === base) target.pathname += "/preview";
       if (result.selected_device?.legacy) target.searchParams.delete("device");
       target.hash = anchor || new URL(url, location.href).hash || location.hash;
       if (target.href !== location.href) {
@@ -425,15 +546,14 @@ function App({ initial }) {
 
   const submit = (action, fields, options) => load(action, { fields, ...options });
   if (denied) return <section><h1>Доступ VPN</h1><p role="alert">{error}</p></section>;
+  if (preview) return <ClientPreview data={data} base={base} submit={submit} busy={busy} error={error}
+    navigate={(url) => load(url, { historyMode: "push" })}/>;
   return <div aria-busy={busy}>
     <div className="page-top">
       <div><h1>{data.client.name}</h1>{!data.restricted && <span className="revision">VPN · версия {data.vpn_revision}</span>}</div>
-      <button className="theme-toggle" type="button" aria-label="Переключить тему" title="Переключить тему" onClick={() => {
-        const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-        document.documentElement.dataset.theme = theme;
-        try { localStorage.setItem("autovpn-theme", theme); } catch {}
-      }}>◐</button>
+      <ThemeToggle/>
     </div>
+    <p className="muted"><a href={base + "/preview"} target="_blank" rel="noopener noreferrer">Открыть новый кабинет ↗</a></p>
     {error && <p className="warn" role="alert">{error}</p>}
     {data.restricted ? <section><h2>Доступ VPN</h2><Credentials state={data.credential_state} base={base} submit={submit}/></section> : <>
       {data.user_anchors.length > 0 && <section><h2>Якорные VPN</h2><div className="downloads">

@@ -22,3 +22,9 @@ npm run build --prefix frontend/client
 `HKCU\Software\Classes\autovpn-amnezia`. На Linux удалите
 `org.autovpn.AmneziaOpen.desktop` из каталога приложений пользователя и запись
 `x-scheme-handler/autovpn-amnezia` из его списка приложений по умолчанию.
+
+### Иконки клиентов нового кабинета
+
+Используются PNG из репозиториев [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev),
+[NekoBox](https://github.com/MatsuriDayo/NekoBoxForAndroid),
+[v2rayNG](https://github.com/2dust/v2rayNG) и [AmneziaVPN](https://github.com/amnezia-vpn/amnezia-client).

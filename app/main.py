@@ -2414,13 +2414,28 @@ def _client_page_response(request: Request, context: dict, *, as_json: bool) -> 
             data[f"{name}_label"] = format_recent_msk(context[name]) if context[name] else ""
         checked_at = context["server_access"]["checked_at"]
         data["server_checked_at_label"] = format_recent_msk(checked_at) if checked_at else ""
-    headers = {"Vary": "Accept", "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
+    headers = {"Vary": "Accept, X-AutoVPN-View", "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
     if as_json:
         return JSONResponse(data, headers=headers)
     return templates.TemplateResponse(request, "client_page.html", {**context, "client_data": data}, headers=headers)
 
 
+def _preview_chain(config: CapturedVpnConfig, client_config: CapturedVpnConfig) -> dict:
+    if client_config.current_ip == config.current_ip:
+        return {"eu_ip": config.current_ip, "cascade_ip": ""}
+    status = cascade_service.get_status()["status"]
+    is_current = status.get("ru_ip") == client_config.current_ip and status.get("eu_ip") == config.current_ip
+    return {
+        "eu_ip": config.current_ip,
+        "cascade_ip": client_config.current_ip,
+        "ru": status.get("ru", "unknown") if is_current else "unknown",
+        "eu": status.get("eu", "unknown") if is_current else "unknown",
+        "checked_at_label": format_recent_msk(status["at"]) if is_current and status.get("at") else "",
+    }
+
+
 @app.get("/client/{token}", response_class=HTMLResponse)
+@app.get("/client/{token}/preview", response_class=HTMLResponse)
 async def client_page(request: Request, token: str) -> Response:
     config = capture_vpn_config()
     captured_client = config.client_by_token(token)
@@ -2430,11 +2445,12 @@ async def client_page(request: Request, token: str) -> Response:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     client = {"name": captured_client.name, "token": token}
     as_json = request.headers.get("accept") == "application/json"
+    preview = request.url.path.endswith("/preview") or (as_json and request.headers.get("x-autovpn-view") == "preview")
     credential_state = client_credentials.state(captured_client.id)
     access_token = client_credentials.access_token(captured_client.id)
     if (credential_state and credential_state["status"] != "DONE") or not access_token:
         context = {
-            "client": client, "credential_state": credential_state, "restricted": True,
+            "client": client, "credential_state": credential_state, "restricted": True, "preview": preview,
             "sing_box_enabled": config.vless.protocol.enabled or config.hysteria.protocol.enabled,
         }
         return _client_page_response(request, context, as_json=as_json)
@@ -2455,6 +2471,7 @@ async def client_page(request: Request, token: str) -> Response:
             device_config,device_client = config_for_device(config,captured_client,int(selected_id))
         except (LookupError,ValueError):
             selected_device['ready'] = False
+    european_config = config
     config = cascade_service.use_client_endpoint(config, captured_client.id)
     device_config = replace(device_config, current_ip=config.current_ip)
     suffix = '' if selected_device['legacy'] else f'?device={selected_id}'
@@ -2464,6 +2481,7 @@ async def client_page(request: Request, token: str) -> Response:
 
     return _client_page_response(request, {
         "client": client,
+        **({"preview": True, "chain": _preview_chain(european_config, config)} if preview else {}),
         "access_token": access_token,
         "credential_state": credential_state,
         "amnezia_devices": devices, "selected_device": selected_device,
@@ -2651,13 +2669,18 @@ def anchor_resource(
 
 
 @app.post("/client/{token}/protocols/refresh")
-async def client_refresh_protocols(token: str, device: int | None = None) -> RedirectResponse:
-    client = get_client_by_token(token)
-    if not client or not client["enabled"]:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+async def client_refresh_protocols(request: Request, token: str, device: int | None = None) -> RedirectResponse:
+    client = require_vpn_user(token)
     current_ip = get_setting("current_ip")
     if current_ip:
-        await refresh_transport_protocol_statuses(current_ip)
+        if request.headers.get("x-autovpn-view") == "preview":
+            config = capture_vpn_config()
+            await asyncio.gather(
+                refresh_transport_protocol_statuses(current_ip),
+                cascade_service.refresh_user_chain(config, client["id"]),
+            )
+        else:
+            await refresh_transport_protocol_statuses(current_ip)
     suffix = f"?device={device}" if device is not None else ""
     return RedirectResponse(f"/client/{token}{suffix}", status_code=status.HTTP_303_SEE_OTHER)
 

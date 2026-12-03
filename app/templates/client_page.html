@@ -23,11 +23,18 @@
     <title>{{ client.name }} · AutoVPN</title>
     {% include "client_styles.html" %}
     <link rel="stylesheet" href="/static/client-motion.css?v=3">
+    {% if preview %}<link rel="stylesheet" href="/static/client-preview.css?v=1">{% endif %}
   </head>
-  <body>
+  <body{% if preview %} class="client-preview"{% endif %}>
     <main>
       <div id="client-react-root">
-        {% if client_data.restricted %}
+        {% if preview %}
+          <div class="page-top">
+            <div><h1>{{ client.name }}</h1>{% if vpn_revision %}<span class="revision">VPN · версия {{ vpn_revision }}</span>{% endif %}</div>
+            <a class="muted" href="/client/{{ client.token }}">Классический кабинет</a>
+          </div>
+          <noscript><p>Для нового кабинета включите JavaScript или откройте классическую страницу.</p></noscript>
+        {% elif client_data.restricted %}
           <h1>{{ client.name }} · Доступ VPN</h1>
           <section>
             {% set credential_action = '/client/' ~ client.token ~ '/credentials' %}
@@ -39,11 +46,19 @@
           {% include 'client_page_fallback.html' %}
         {% endif %}
       </div>
+      {% if preview %}
+        <dialog id="client-preview-settings" aria-labelledby="preview-settings-title">
+          <h2 id="preview-settings-title">Настройки</h2>
+          <div id="preview-settings-content"></div>
+          {% include "client_settings_tools.html" %}
+          <form method="dialog" class="downloads"><button class="secondary">Готово</button></form>
+        </dialog>
+      {% endif %}
       <div data-client-guides{% if client_data.restricted %} hidden{% endif %}>
         {% include 'client_guides.html' %}
       </div>
     </main>
     <script type="application/json" id="client-page-data">{{ client_data|tojson }}</script>
-    <script src="/static/client.js?v=6" defer></script>
+    <script src="/static/client.js?v=7" defer></script>
   </body>
 </html>

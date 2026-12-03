@@ -6,6 +6,8 @@
         <button class="theme-toggle" type="button" onclick="toggleTheme()" title="Переключить тему">◐</button>
       </div>
 
+      <p class="muted"><a href="/client/{{ client.token }}/preview" target="_blank" rel="noopener noreferrer">Открыть новый кабинет ↗</a></p>
+
       {% if user_anchors %}
       <section><h2>Якорные VPN</h2><div class="downloads">
         {% for anchor in user_anchors %}<a class="button secondary" href="/anchor/{{ anchor.anchor_id }}/client/{{ client.token }}">Якорный VPN · {{ anchor.ip }}</a>{% endfor %}

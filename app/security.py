@@ -257,6 +257,7 @@ def is_public_token_path(path: str) -> bool:
     return parts[2:] in {
         (),
         ("manifest.webmanifest",),
+        ("preview",),
         ("subscription.qr",),
         ("amnezia.qr",),
         ("protocols", "refresh"),

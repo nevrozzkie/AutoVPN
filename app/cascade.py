@@ -7,6 +7,7 @@ import json
 import logging
 from dataclasses import dataclass, replace
 from ipaddress import IPv4Address
+from time import monotonic
 from uuid import uuid4
 
 from app.cascade_link import INTERFACE
@@ -393,6 +394,28 @@ async def diagnose_direct_eu(config: CapturedVpnConfig) -> None:
                 "host": config.current_ip, "revision": config.revision,
                 "at": now_iso(), "protocols": protocols,
             }))
+
+
+_user_probe_lock = asyncio.Lock()
+_last_user_probe: float | None = None
+
+
+async def refresh_user_chain(config: CapturedVpnConfig, client_id: int) -> None:
+    """Refresh shared chain health without publishing or queuing parallel SSH probes."""
+    global _last_user_probe
+    if use_client_endpoint(config, client_id).current_ip == config.current_ip:
+        return
+    if _user_probe_lock.locked():
+        return
+    async with _user_probe_lock:
+        if _last_user_probe is not None and monotonic() - _last_user_probe < 30:
+            return
+        _last_user_probe = monotonic()
+        try:
+            await diagnose(config)
+        except ValueError:
+            # Settings may change while a rotation finishes. The next view uses the new binding.
+            return
 
 
 async def monitor_cascade() -> None:

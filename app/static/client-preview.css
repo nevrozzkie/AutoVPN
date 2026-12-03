@@ -1,0 +1,248 @@
+.client-preview main {
+  max-width: 760px;
+}
+
+.client-preview .preview-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.client-preview .preview-top h1 {
+  overflow-wrap: anywhere;
+}
+
+.preview-settings-button {
+  flex: none;
+  min-height: 42px;
+  padding: 9px 13px;
+}
+
+.preview-settings-links .technical-details {
+  margin-bottom: 16px;
+}
+
+.preview-settings-links > a {
+  margin-left: 12px;
+}
+
+.client-preview .preview-card {
+  margin: 14px 0;
+  padding: 20px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.client-preview .preview-status h2 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: -.3px;
+}
+
+.preview-refresh {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
+.preview-chain {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(18px, .6fr) minmax(0, 1.35fr) minmax(18px, .6fr) minmax(0, 1.35fr);
+  align-items: start;
+  gap: 5px;
+  margin-top: 21px;
+}
+
+.preview-chain-direct {
+  grid-template-columns: minmax(0, 1fr) minmax(24px, 1fr) minmax(0, 1fr);
+}
+
+.preview-node {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.preview-node code,
+.preview-site-checks code {
+  max-width: 100%;
+  font-size: clamp(10px, 2.45vw, 13px);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.preview-link {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 20px;
+  color: var(--muted);
+}
+
+.preview-link::before {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  border-top: 1px dashed currentColor;
+  content: "";
+}
+
+.preview-link span {
+  position: relative;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  background: var(--panel);
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.preview-link.is-ok {
+  color: var(--ok);
+}
+
+.preview-link.is-error {
+  color: var(--bad);
+}
+
+.preview-link:is(.is-ok, .is-error)::before {
+  border-top-style: solid;
+}
+
+.preview-status-meta {
+  margin: 15px 0 0;
+  font-size: 13px;
+}
+
+.preview-self-check {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.preview-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
+}
+
+.preview-summary::-webkit-details-marker {
+  display: none;
+}
+
+.preview-summary::after {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 3px auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+  content: "";
+}
+
+details[open]:not([data-disclosure-motion="closing"]) > .preview-summary::after {
+  transform: rotate(225deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .preview-summary::after {
+    transition: transform 160ms ease;
+  }
+}
+
+.preview-self-body p {
+  margin: 6px 0 12px;
+}
+
+.preview-site-checks {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.preview-site-checks li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.client-preview .preview-disclosure {
+  padding: 0;
+}
+
+.preview-disclosure > .preview-summary {
+  min-height: 66px;
+  padding: 12px 20px;
+}
+
+.preview-disclosure-body {
+  padding: 4px 20px 20px;
+}
+
+.preview-disclosure-body > :first-child {
+  margin-top: 0;
+}
+
+.preview-icons {
+  display: inline-flex;
+  flex: none;
+}
+
+.preview-app-icon {
+  display: block;
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 9px;
+}
+
+.preview-app-icon + .preview-app-icon {
+  margin-left: -6px;
+  outline: 2px solid var(--panel);
+}
+
+.client-preview a:not(.button):not(.device-tab) {
+  color: var(--accent);
+}
+
+.client-preview [data-client-guides] > section {
+  margin: 14px 0;
+  border-radius: 16px;
+  padding: 20px;
+}
+
+@media (max-width: 450px) {
+  .client-preview .preview-card:not(.preview-disclosure),
+  .client-preview [data-client-guides] > section {
+    padding: 16px;
+  }
+
+  .preview-disclosure > .preview-summary {
+    padding-inline: 14px;
+  }
+
+  .preview-disclosure-body {
+    padding-inline: 14px;
+  }
+
+  .preview-settings-button {
+    padding-inline: 9px;
+    font-size: 13px;
+  }
+}
