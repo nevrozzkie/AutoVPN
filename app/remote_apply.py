@@ -594,7 +594,7 @@ def _bootstrap_body(config: CapturedVpnConfig) -> str:
         if install_hysteria
         else ":"
     )
-    awg = "install_amneziawg_best_effort" if install_awg else ":"
+    awg = "install_amneziawg" if install_awg else ":"
     return f"""ROOT="${{AUTOVPN_ROOT:-}}"
 BOOTSTRAP_MARKER="$ROOT/var/lib/autovpn/bootstrap-v1"
 if {condition}; then
@@ -622,15 +622,29 @@ if {condition}; then
   remove_amnezia_apt_sources() {{
     find /etc/apt/sources.list.d -maxdepth 1 -type f \\( -iname '*amnezia*' -o -iname '*ppa_amnezia_ppa*' \\) -delete 2>/dev/null || true
   }}
-  install_amneziawg_best_effort() {{
-    remove_amnezia_apt_sources
-    if apt-get update && apt-cache show amneziawg >/dev/null 2>&1 && apt-get install -y amneziawg; then return 0; fi
+  install_amneziawg() {{
+    if command -v awg-quick >/dev/null 2>&1; then return 0; fi
+    if apt-cache show amneziawg >/dev/null 2>&1 && bootstrap_apt install -y amneziawg &&
+       command -v awg-quick >/dev/null 2>&1; then
+      return 0
+    fi
     local codename=""
     if [ -r /etc/os-release ]; then codename="$(. /etc/os-release && printf '%s' "${{UBUNTU_CODENAME:-${{VERSION_CODENAME:-}}}}")"; fi
-    case "$codename" in focal|jammy|noble) add-apt-repository -y ppa:amnezia/ppa || true ;; esac
-    apt-get update || true
-    apt-get install -y amneziawg || true
+    case "$codename" in
+      focal|jammy|noble)
+        if add-apt-repository --no-update -y ppa:amnezia/ppa; then
+          if ! bootstrap_apt update || ! bootstrap_apt install -y amneziawg; then
+            remove_amnezia_apt_sources
+            return 1
+          fi
+          remove_amnezia_apt_sources
+          if command -v awg-quick >/dev/null 2>&1; then return 0; fi
+        fi
+        ;;
+    esac
     remove_amnezia_apt_sources
+    echo "[autovpn] bootstrap APT failure: AmneziaWG tools are unavailable after package installation" >&2
+    return 1
   }}
   remove_amnezia_apt_sources
   bootstrap_apt update

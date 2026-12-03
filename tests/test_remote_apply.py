@@ -477,7 +477,7 @@ def test_transactional_full_install_bootstraps_then_reuses_same_apply() -> None:
     full_script = render_transactional_install_script(config)
 
     assert "BOOTSTRAP_MARKER" in full_script
-    assert "apt-get install" in full_script
+    assert "bootstrap_apt install" in full_script
     assert apply_script.split("\n", 3)[-1] in full_script
     subprocess.run(["bash", "-n"], input=full_script, text=True, check=True)
 
@@ -534,6 +534,51 @@ esac
     assert (root / "var/lib/autovpn/bootstrap-v1").exists() == (exit_code == 0)
     if exit_code:
         assert "[autovpn] bootstrap APT failure: apt-get update: E:" in result.stderr
+
+
+@pytest.mark.parametrize("tools_installed", [True, False])
+def test_amnezia_bootstrap_verifies_tools_before_marking_complete(tmp_path, tools_installed):
+    config = _vless_only(_captured_config())
+    config = replace(
+        config,
+        vless=replace(config.vless, protocol=replace(config.vless.protocol, enabled=False)),
+        amnezia=replace(config.amnezia, protocol=replace(config.amnezia.protocol, enabled=True)),
+    )
+    root = tmp_path / "root"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    for tool in ("find", "sleep", "apt-cache"):
+        _write_executable(fake_bin / tool, "#!/bin/sh\nexit 0\n")
+    _write_executable(fake_bin / "add-apt-repository", "#!/bin/sh\nexit 1\n")
+    _write_executable(fake_bin / "apt-get", """#!/bin/sh
+set -eu
+test "$1 $2 $3 $4" = "-o DPkg::Lock::Timeout=90 -o Acquire::Retries=2"
+shift 4
+if [ "$*" != 'install -y amneziawg' ]; then exit 0; fi
+printf '%s\n' attempted >>"$APT_TEST_LOG"
+if [ "$(wc -l <"$APT_TEST_LOG")" -eq 1 ]; then
+  echo 'E: Unable to acquire the dpkg frontend lock' >&2
+  exit 100
+fi
+if [ "$INSTALL_AWG_TOOLS" = 1 ]; then
+  printf '#!/bin/sh\nexit 0\n' >"$FAKE_BIN/awg-quick"
+  chmod 700 "$FAKE_BIN/awg-quick"
+fi
+""")
+    env = {
+        **os.environ,
+        "AUTOVPN_ROOT": str(root),
+        "PATH": f"{fake_bin}:/usr/bin:/bin",
+        "FAKE_BIN": str(fake_bin),
+        "APT_TEST_LOG": str(tmp_path / "apt.log"),
+        "INSTALL_AWG_TOOLS": str(int(tools_installed)),
+    }
+    result = _run_script(render_bootstrap_script(config), env)
+    assert (result.returncode == 0) == tools_installed
+    assert (root / "var/lib/autovpn/bootstrap-v1").exists() == tools_installed
+    assert (tmp_path / "apt.log").read_text().splitlines() == ["attempted", "attempted"]
+    if not tools_installed:
+        assert "AmneziaWG tools are unavailable after package installation" in result.stderr
 
 
 def test_sprintbox_install_keeps_apt_error_without_exposing_raw_output(monkeypatch):
