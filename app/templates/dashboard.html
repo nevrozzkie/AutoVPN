@@ -116,6 +116,8 @@
     </strong>
     <span>EU <code>{{ current_ip or '—' }}</code></span>
   </div>
+  {% if cascade.status.eu == 'error' %}<p class="danger">Участок каскад → EU недоступен.{% if cascade.publishing %} Подписки с каскадом продолжают использовать российский VPS.{% endif %}</p>{% endif %}
+  {% if cascade.status.at %}<p class="muted">Последняя проверка {{ cascade.status.at|msk }}</p>{% endif %}
   {% if cascade.status.detail %}<p class="muted">{{ cascade.status.detail }}</p>{% endif %}
   <p>{{ 'Каскад используется по умолчанию' if cascade.publishing else 'Подписки используют европейский узел' }}</p>
   <div class="actions">
@@ -133,6 +135,26 @@
       <a href="/admin/setup">Настроить OneDash для смены IP</a>
     {% endif %}
   </div>
+</section>
+{% endif %}
+
+{% if current_ip %}
+<section class="panel">
+  <h2>Статус VPN · прямой EU</h2>
+  <p>Проверка протоколов по адресу <code>{{ current_ip }}</code>.</p>
+  {% if cascade.direct_eu.at %}
+    <p class="muted">Последняя проверка {{ cascade.direct_eu.at|msk }}</p>
+    {% for name, state in cascade.direct_eu.protocols.items() %}
+      <p>{{ name }} · <strong class="{{ 'ok' if state == 'ok' else 'danger' if state == 'error' else 'muted' }}">
+        {{ 'Подключение работает' if state == 'ok' else 'Проверка завершилась ошибкой' if state == 'error' else 'Подключение не подтверждено' }}
+      </strong></p>
+    {% else %}
+      <p class="muted">Нет включённых протоколов</p>
+    {% endfor %}
+  {% else %}
+    <p class="muted">Ещё не проверяли для текущей конфигурации</p>
+  {% endif %}
+  <form method="post" action="/admin/cascade/check-eu"><button type="submit">Проверить прямой EU</button></form>
 </section>
 {% endif %}
 

@@ -3,6 +3,7 @@ import asyncio
 from fastapi.testclient import TestClient
 
 from app import cascade, main
+from app.deep_protocol_checks import DeepCheckResult
 from app.db import create_client, get_db, init_db, set_setting
 from app.security import hash_password
 from app.ssh_credentials import SshCredentials, current_ssh_credentials
@@ -43,12 +44,30 @@ def test_cascade_ui_publishes_existing_links_and_respects_user_override(monkeypa
         assert http.get(f"/ip/{token}").text.strip() == "203.0.113.2"
         assert "203.0.113.2" in http.get(f"/sub/{token}").text
 
+        async def broken_tunnel(*args, **kwargs):
+            return 0, f"CASCADE_SSH=ok\nREVISION={revision}\nTUNNEL=down\n"
+
+        async def direct_probe(host, **kwargs):
+            assert host == "203.0.113.1"
+            return {"vless": DeepCheckResult(True)}
+
+        monkeypatch.setattr(cascade, "run_remote_command", broken_tunnel)
+        monkeypatch.setattr(cascade, "run_deep_protocol_checks", direct_probe)
+        assert http.post("/admin/cascade/check", auth=auth, follow_redirects=False).status_code == 303
+        assert http.post("/admin/cascade/check-eu", follow_redirects=False).status_code == 401
+        assert http.post("/admin/cascade/check-eu", auth=auth, follow_redirects=False).status_code == 303
+        dashboard = http.get("/admin", auth=auth)
+        assert "Участок каскад → EU недоступен" in dashboard.text
+        assert "Подключение работает" in dashboard.text
+        assert http.get(f"/ip/{token}").text.strip() == "203.0.113.2"
+
         assert http.post(f"/admin/clients/{client['id']}/cascade", auth=auth, data={"route": "eu"}, follow_redirects=False).status_code == 303
         assert http.get(f"/ip/{token}").text.strip() == "203.0.113.1"
         assert http.post(f"/admin/clients/{client['id']}/cascade", auth=auth, data={"route": "default"}, follow_redirects=False).status_code == 303
         set_setting("current_ip", "203.0.113.3")
         assert http.get(f"/ip/{token}").text.strip() == "203.0.113.3"
         assert cascade.get_status()["status"]["eu"] == "unknown"
+        assert cascade.get_status()["direct_eu"] == {}
 
 
 

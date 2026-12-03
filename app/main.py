@@ -176,12 +176,14 @@ async def lifespan(_: FastAPI):
     from app.scheduled_cleanup import cleanup_loop
     cleanup_task = asyncio.create_task(cleanup_loop())
     push_task = asyncio.create_task(web_push.push_loop())
+    cascade_task = asyncio.create_task(cascade_service.monitor_cascade())
     try:
         yield
     finally:
         cleanup_task.cancel()
         push_task.cancel()
-        await asyncio.gather(cleanup_task, push_task, return_exceptions=True)
+        cascade_task.cancel()
+        await asyncio.gather(cleanup_task, push_task, cascade_task, return_exceptions=True)
 
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -810,6 +812,15 @@ async def admin_cascade_check(
         return _cascade_redirect("/admin", str(exc))
     message = result["detail"] or ("Каскад проверен и подключён к подпискам" if publish else "Цепочка каскада доступна")
     return _cascade_redirect("/admin", message)
+
+
+@app.post("/admin/cascade/check-eu")
+async def admin_check_direct_eu(_: str = Depends(require_admin)) -> RedirectResponse:
+    try:
+        await cascade_service.diagnose_direct_eu(capture_vpn_config())
+    except ValueError as exc:
+        return _cascade_redirect("/admin", str(exc))
+    return _cascade_redirect("/admin", "Прямая проверка EU завершена")
 
 
 @app.get("/admin/cascade/routes", response_class=HTMLResponse)

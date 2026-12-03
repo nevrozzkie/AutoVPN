@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from dataclasses import dataclass, replace
 from ipaddress import IPv4Address
 from uuid import uuid4
 
 from app.cascade_link import INTERFACE
 from app.db import _bump_public_vpn_version, get_db, get_setting, now_iso, set_setting
+from app.deep_protocol_checks import run_deep_protocol_checks
 from app.eu_install import SshAuthenticationError, SshHostKeyMismatch, run_remote_command
 from app.onedash import OneDashClient
 from app.ssh_credentials import SshCredentials, use_ssh_credentials
-from app.vpn_config import CapturedVpnConfig
+from app.vpn_config import CapturedVpnConfig, capture_vpn_config
 
 
 _PREFIX = "cascade."
+_logger = logging.getLogger(__name__)
+_direct_check = asyncio.Lock()
 
 
 @dataclass(frozen=True)
@@ -62,10 +67,14 @@ def get_status() -> dict:
             status = {}
         elif status and status.get("eu_ip") != current:
             status = {**status, "eu": "unknown", "detail": "Европейский IP изменился. Проверьте привязку туннеля."}
+        direct = json.loads(_read(db, _PREFIX + "direct_eu", "{}"))
+        if direct.get("host") != current or not revision or direct.get("revision") != revision["desired_revision"]:
+            direct = {}
         published = json.loads(_read(db, _PREFIX + "published", "{}"))
         return {
             "config": config,
             "status": status,
+            "direct_eu": direct,
             "publishing": bool(revision and _matches(published, config, current, revision["desired_revision"])),
             "api_configured": bool(_read(db, _PREFIX + "token")),
             "ssh_password_configured": bool(_read(db, _PREFIX + "ssh_password")),
@@ -294,3 +303,46 @@ async def request_ip_change(address: str) -> str:
         if current.get("key") == key:
             _write(db, _PREFIX + "rotation", json.dumps(pending))
     return state
+
+
+async def diagnose_direct_eu(config: CapturedVpnConfig) -> None:
+    if not config.current_ip:
+        raise ValueError("Настройте европейский VPS")
+    if _direct_check.locked():
+        raise ValueError("Прямая проверка EU уже выполняется")
+    async with _direct_check:
+        checks = await run_deep_protocol_checks(
+            config.current_ip, config=config, command_timeout=40,
+        )
+        protocols = {}
+        for label, key, enabled in (
+            ("VLESS", "vless", config.vless.protocol.enabled),
+            ("Hysteria", "hysteria_salamander", config.hysteria.protocol.enabled),
+            ("AmneziaWG", "amnezia", config.amnezia.protocol.enabled),
+        ):
+            if enabled:
+                result = checks.get(key)
+                protocols[label] = ("ok" if result.verified else "error") if result else "unknown"
+        with get_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            revision = db.execute("SELECT desired_revision FROM vpn_state WHERE singleton=1").fetchone()
+            if _read(db, "current_ip") != config.current_ip or not revision or revision["desired_revision"] != config.revision:
+                raise ValueError("Европейский VPS или конфигурация изменились во время проверки")
+            _write(db, _PREFIX + "direct_eu", json.dumps({
+                "host": config.current_ip, "revision": config.revision,
+                "at": now_iso(), "protocols": protocols,
+            }))
+
+
+async def monitor_cascade() -> None:
+    while True:
+        await asyncio.sleep(120)
+        try:
+            if get_cascade_settings().enabled:
+                config = capture_vpn_config()
+                if config.current_ip:
+                    await diagnose(config)
+        except ValueError:
+            continue
+        except Exception:
+            _logger.exception("Cascade monitoring failed")
