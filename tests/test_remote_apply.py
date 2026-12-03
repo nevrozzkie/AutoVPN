@@ -62,6 +62,18 @@ def _vless_only(config: CapturedVpnConfig) -> CapturedVpnConfig:
     )
 
 
+def test_cascade_proxy_binds_only_on_russian_node():
+    from ipaddress import IPv4Address
+    from app.remote_apply import _hysteria_config
+
+    config = _captured_config()
+    source = IPv4Address("10.204.42.1")
+    assert "sendThrough" not in _xray_config(config)["outbounds"][0]
+    assert _xray_config(config, source)["outbounds"][0]["sendThrough"] == str(source)
+    assert "bindIPv4" not in _hysteria_config(config, "cert", "key")
+    assert "bindIPv4: 10.204.42.1" in _hysteria_config(config, "cert", "key", source)
+
+
 def _write_executable(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
     path.chmod(0o700)

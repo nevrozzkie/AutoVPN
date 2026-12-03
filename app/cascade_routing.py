@@ -1,0 +1,78 @@
+"""IPv4 policy for traffic accepted by the Russian VPN server."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from ipaddress import IPv4Network, collapse_addresses
+
+from app.cascade_link import INTERFACE, CascadeLink
+
+
+TABLE = 42042
+RULE_PRIORITY = 10420
+MARK = "0xa7000000"
+MASK = "0xff000000"
+
+
+def render_ru_nftables(link: CascadeLink, russian_networks: Iterable[IPv4Network]) -> str:
+    networks = tuple(collapse_addresses(russian_networks))
+    if not networks or any(network.version != 4 or network.prefixlen == 0 for network in networks):
+        raise ValueError("Provide specific Russian IPv4 networks")
+    elements = ", ".join(str(network) for network in networks)
+    return f"""table ip autovpn_cascade {{
+    set russian {{
+        type ipv4_addr
+        flags interval
+        elements = {{ {elements} }}
+    }}
+    chain select_exit {{
+        ip daddr @russian return
+        meta mark set meta mark & 0x00ffffff | {MARK}
+    }}
+    chain client_packets {{
+        type filter hook prerouting priority mangle; policy accept;
+        iifname "awg0" jump select_exit
+    }}
+    chain proxy_packets {{
+        type route hook output priority mangle; policy accept;
+        ip saddr {link.ru_address} jump select_exit
+    }}
+    chain egress {{
+        type nat hook postrouting priority srcnat - 5; policy accept;
+        oifname "{INTERFACE}" meta mark & {MASK} == {MARK} snat to {link.ru_address}
+        ip saddr {link.ru_address} oifname != "{INTERFACE}" ip daddr @russian masquerade
+    }}
+}}
+table ip6 autovpn_cascade {{
+    chain client_packets {{
+        type filter hook forward priority filter; policy accept;
+        iifname "awg0" drop
+    }}
+}}
+"""
+
+
+def render_eu_nftables(link: CascadeLink) -> str:
+    return f"""table ip autovpn_cascade {{
+    chain egress {{
+        type nat hook postrouting priority srcnat; policy accept;
+        ip saddr {link.ru_address} oifname != "{INTERFACE}" masquerade
+    }}
+}}
+"""
+
+
+def ru_route_commands() -> tuple[tuple[str, ...], ...]:
+    # Keep an unreachable default in the selected table if the tunnel route
+    # disappears. Otherwise an unsuccessful lookup falls through to the uplink.
+    return (
+        ("ip", "-4", "route", "replace", "unreachable", "default", "metric", "32767", "table", str(TABLE)),
+        ("ip", "-4", "route", "replace", "default", "dev", INTERFACE, "metric", "10", "table", str(TABLE)),
+    )
+
+
+def ru_policy_rule() -> tuple[str, ...]:
+    return (
+        "ip", "-4", "rule", "add", "priority", str(RULE_PRIORITY),
+        "fwmark", f"{MARK}/{MASK}", "lookup", str(TABLE),
+    )

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shlex
+from ipaddress import IPv4Address
 from typing import Any
 
 from app.amnezia import render_amnezia_server_config
@@ -9,7 +10,9 @@ from app.hysteria_auth import render_hysteria_server_auth
 from app.vpn_config import CapturedVpnConfig
 
 
-def _xray_config(config: CapturedVpnConfig) -> dict[str, Any]:
+def _xray_config(
+    config: CapturedVpnConfig, cascade_source: IPv4Address | None = None,
+) -> dict[str, Any]:
     clients = [
         {
             "id": client.vless_uuid,
@@ -56,6 +59,11 @@ def _xray_config(config: CapturedVpnConfig) -> dict[str, Any]:
             ]
         },
     }
+    if cascade_source is not None:
+        payload["outbounds"][0].update({
+            "sendThrough": str(cascade_source),
+            "streamSettings": {"sockopt": {"domainStrategy": "ForceIPv4"}},
+        })
     if config.vless.protocol.enabled:
         payload["inbounds"].append(
             {
@@ -92,7 +100,20 @@ def _xray_client_email(name: str, client_id: int) -> str:
     return f"{label or 'client'}-{client_id}"
 
 
-def _hysteria_config(config: CapturedVpnConfig, cert_path: str, key_path: str) -> str:
+def _hysteria_config(
+    config: CapturedVpnConfig, cert_path: str, key_path: str,
+    cascade_source: IPv4Address | None = None,
+) -> str:
+    outbound = ""
+    if cascade_source is not None:
+        outbound = f"""
+outbounds:
+  - name: cascade
+    type: direct
+    direct:
+      mode: "4"
+      bindIPv4: {cascade_source}
+"""
     return f"""listen: :{config.hysteria.protocol.port}
 
 tls:
@@ -111,20 +132,20 @@ masquerade:
   proxy:
     url: https://example.com/
     rewriteHost: true
-"""
+{outbound}"""
 
 
-def _write_artifacts(config: CapturedVpnConfig) -> str:
+def _write_artifacts(config: CapturedVpnConfig, cascade_source: IPv4Address | None = None) -> str:
     blocks = []
     if config.vless.protocol.enabled:
         blocks.append(
             "cat >\"$STAGE/xray.json\" <<'AUTOVPN_XRAY'\n"
-            + json.dumps(_xray_config(config), indent=2, ensure_ascii=False)
+            + json.dumps(_xray_config(config, cascade_source), indent=2, ensure_ascii=False)
             + "\nAUTOVPN_XRAY\n"
         )
     if config.hysteria.protocol.enabled:
         validation_config = _hysteria_config(
-            config, "__AUTOVPN_CERT__", "__AUTOVPN_KEY__"
+            config, "__AUTOVPN_CERT__", "__AUTOVPN_KEY__", cascade_source
         )
         blocks.append(
             "cat >\"$STAGE/hysteria.template.yaml\" <<'AUTOVPN_HYSTERIA'\n"
@@ -309,10 +330,11 @@ def render_config_apply_script(
     config: CapturedVpnConfig,
     *,
     revision: int | None = None,
+    cascade_source: IPv4Address | None = None,
 ) -> str:
     """Render a config-only staged apply script without package/network installers."""
     revision = config.revision if revision is None else revision
-    write_artifacts = _write_artifacts(config)
+    write_artifacts = _write_artifacts(config, cascade_source)
     validate = _validation_script(config)
     xray_access = _xray_config_access_script(config)
     switch_services = _service_switch_script(config)
@@ -628,8 +650,12 @@ def render_bootstrap_script(config: CapturedVpnConfig) -> str:
     return "#!/usr/bin/env bash\nset -Eeuo pipefail\n\n" + _bootstrap_body(config)
 
 
-def render_transactional_install_script(config: CapturedVpnConfig) -> str:
-    apply_script = render_config_apply_script(config, revision=config.revision)
+def render_transactional_install_script(
+    config: CapturedVpnConfig, *, cascade_source: IPv4Address | None = None,
+) -> str:
+    apply_script = render_config_apply_script(
+        config, revision=config.revision, cascade_source=cascade_source,
+    )
     apply_body = apply_script.split("\n", 3)[-1]
     return (
         "#!/usr/bin/env bash\nset -Eeuo pipefail\n\n"
